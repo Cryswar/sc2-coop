@@ -177,6 +177,16 @@ static class CampaignSaves {
     public static string Dir(Settings settings,string campaignDir) {
         return Path.Combine(settings.Product?Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"SC2Coop"):Path.Combine(settings.Workspace,"campaign"),"saves",Id(campaignDir));
     }
+    // The guest's own save of a campaign played with separate upgrades (SeparateUpgrades): one per host's co-op save (its id).
+    public static string GuestDir(Settings settings,string campaignDir,string id) {
+        return Path.Combine(Path.GetDirectoryName(Path.GetDirectoryName(Dir(settings,campaignDir))),"saves-guest",Id(campaignDir),id);
+    }
+    // A host's co-op save has an id; starting over gives a new one, so the guest's purchases start over with it.
+    public static string SaveId(Settings settings,string campaignDir) {
+        string p=Path.Combine(Dir(settings,campaignDir),"coop-id.txt");
+        if(File.Exists(p)){string id=File.ReadAllText(p).Trim();if(Regex.IsMatch(id,"^[0-9a-f]{32}$"))return id;}
+        string fresh=Guid.NewGuid().ToString("N");Directory.CreateDirectory(Path.GetDirectoryName(p));File.WriteAllText(p,fresh);return fresh;
+    }
     // Starts the campaign over: the save moves to saves-reset\<campaign> <time> (kept, not deleted) and an empty save takes its
     // place, so the next session starts from the first mission (an empty save clears the campaign's banks in the game's folder;
     // no save at all would keep them). Returns the backup folder, or null if there was no progress.
@@ -344,6 +354,10 @@ static class CampaignMaps {
     public static bool LastHubSwarm;
     // Mission game speed (Program.GameSpeeds name), applied a game second into each mission; -coopspeed changes it there.
     public static string GameSpeed="faster";
+    // Whether the session has separate upgrades (CampaignRun.DecideUpgrades).
+    public static bool OwnUpgrades;
+    // Whether the last mission built has separate armies.
+    public static bool LastSeparate;
     // Missions made for separate armies (a second human player in the map), for the launcher's settings row.
     public static List<string> SeparateMissions(string campaignDir) {
         var list=new List<string>();
@@ -382,16 +396,20 @@ static class CampaignMaps {
     // and 14). The map keeps each player's own progress in them (credits, upgrades, unlocks), loading each player's from that
     // player's PC, so the launcher never copies them to the buddy or swaps them with a co-op save: they stay in each player's
     // own bank folder across sessions and campaigns.
+    // Except the campaign libraries' own state banks: a map that happens to list one for a second player (a map made from a
+    // co-op map or template) doesn't make the campaign's progress per-player. The libraries only ever load player 1's.
+    static readonly HashSet<string> LibraryBanks=new HashSet<string>(StringComparer.OrdinalIgnoreCase){
+        "TCampaign","ZCampaign","PCampaign","CampaignPS","PArmy","PArchive","PStory","WCampaign","WArmy","WArchive","WStory"};
     public static HashSet<string> CampaignBanks(string campaignDir,out HashSet<string> playerBanks) {
         var names=new HashSet<string>(StringComparer.OrdinalIgnoreCase);playerBanks=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach(var p in Directory.GetFileSystemEntries(campaignDir,"*.SC2Map")) {
             try {
-                byte[] list;
-                if(Directory.Exists(p)){string f=Path.Combine(p,"BankList.xml");if(!File.Exists(f))continue;list=File.ReadAllBytes(f);}
-                else{var files=MapArchive.Read(p);if(!files.TryGetValue("BankList.xml",out list))continue;}
+                byte[] list=MapArchive.ReadFile(p,"BankList.xml");if(list==null)continue;
                 var banks=XDocument.Parse(Encoding.UTF8.GetString(list)).Root.Elements("Bank").ToList();
                 var others=new HashSet<string>(banks.Where(b=>(string)b.Attribute("Player")!="1").Select(b=>(string)b.Attribute("Name")),StringComparer.OrdinalIgnoreCase);
-                foreach(var b in banks)if((string)b.Attribute("Player")=="1"){string n=(string)b.Attribute("Name");names.Add(n);if(others.Contains(n))playerBanks.Add(n);}
+                foreach(var b in banks)if((string)b.Attribute("Player")=="1"){string n=(string)b.Attribute("Name");names.Add(n);if(!others.Contains(n))continue;
+                    if(!LibraryBanks.Contains(n))playerBanks.Add(n);
+                    else Program.Log("Campaign: "+Path.GetFileName(p)+" lists the campaign library's bank "+n+" for more than player 1; still synced from the host");}
             } catch(Exception e){Program.Log("Campaign: could not read the bank list of "+Path.GetFileName(p)+": "+e.Message);}
         }
         names.RemoveWhere(n=>n.StartsWith("Coop",StringComparison.OrdinalIgnoreCase));
@@ -428,6 +446,7 @@ static class CampaignMaps {
         if(!kit)calls=Regex.Matches(s,@"\blibCamp_gf_LaunchMission\(").Count;
         if(calls==0&&!swarm)throw new Exception("This hub has no mission launch calls (libWoLC_gf_LaunchMission or libCamp_gf_LaunchMission); only WoL@Kit, vanilla-based WoL and Heart of the Swarm campaigns are supported so far");
         if(!swarm)s=kit?Regex.Replace(s,@"\blibWoLC_gf_LaunchMission\(","CoopHubLaunchMission("):Regex.Replace(s,@"\blibCamp_gf_LaunchMission\(","CoopHubLaunchMissionId(");
+        bool testBuy=!kit&&!swarm&&Environment.GetEnvironmentVariable("SC2_COOP_TEST_AUTO")=="1";
         string difficultyNow=kit?"libWoLC_gv_pCX_CampaignDifficulty":swarm?"libSwaC_gv_zSX_CampaignDifficulty":"libCamp_gf_TS_CampaignDifficulty()";
         // Mission Archives replays launch from Kit's library (libWCUI_gt_WU_ArchivesLogicMissionLaunch), not this script.
         // DisplayArchives registers that trigger as the UIMissionLaunch campaign event; right after it, ours takes its place.
@@ -676,6 +695,14 @@ bool CoopHubColor(bool testConds, bool runActions) {
     if (runActions) { PlayerSetColorIndex(1, "+color+@", true); }
     return true;
 }
+":"")+(testBuy?@"// Test command: chat ""-coopbuy <tech> <credits>"" buys an armory upgrade (only built in with SC2_COOP_TEST_AUTO).
+bool CoopHubBuyTest(bool testConds, bool runActions) {
+    string line = EventChatMessage(false);
+    if (!runActions) { return true; }
+    libCamp_gv_tSX_Tech_Status[StringToInt(StringWord(line, 2))] = libCamp_ge_StoryTechStates_TechPurchased;
+    libCamp_gf_SetStoryCredits(libCamp_gf_StoryCredits() - StringToInt(StringWord(line, 3)));
+    return true;
+}
 ":"")+@"void CoopHubDebugInit() {
     coopHubMyColor = CoopHubRgb("+chatColor.R+", "+chatColor.G+", "+chatColor.B+@");"+(color>=0?@"
     TriggerAddEventTimeElapsed(TriggerCreate(""CoopHubColor""), 1.0, c_timeReal);
@@ -691,7 +718,8 @@ bool CoopHubColor(bool testConds, bool runActions) {
     TriggerAddEventPlayerLeft(TriggerCreate(""CoopHubNoNextMap""), 1, c_gameResultVictory);":"")+(kit||swarm?"":@"
     TriggerEnable(libCamp_gt_TS_BattleReportMissionReplay, false);
     TriggerAddEventBattleReportPanelPlayMission(TriggerCreate(""CoopHubArchivesReplay""), c_playerAny);")+(Regex.IsMatch(s,@"^trigger gt_BridgeMissionArchivesClicked;",RegexOptions.Multiline)?@"
-    TriggerAddEventChatMessage(TriggerCreate(""CoopHubArchivesTest""), c_playerAny, ""-cooparchives"", true);":"")+@"
+    TriggerAddEventChatMessage(TriggerCreate(""CoopHubArchivesTest""), c_playerAny, ""-cooparchives"", true);":"")+(testBuy?@"
+    TriggerAddEventChatMessage(TriggerCreate(""CoopHubBuyTest""), c_playerAny, ""-coopbuy "", false);":"")+@"
     TriggerAddEventChatMessage(TriggerCreate(""CoopHubChatIn""), c_playerAny, ""-coopmsg "", false);
     CoopHubChatUiInit();
     TriggerAddEventTimePeriodic(TriggerCreate(""CoopHubChatTick""), 0.25, c_timeReal);
@@ -855,7 +883,7 @@ void CoopHubRecord(string lp_mission, bool lp_simulation, int lp_difficulty) {
         s=Regex.Replace(s,@"\bObjective([GS])etState\(","CoopObjective$1etState(");
         string g=guest.ToString();
         string shared=File.ReadAllText(Path.Combine(Base,"campaign_shared_control.galaxy"));
-        shared=shared.Replace("(6,","("+g+",").Replace(", 6,",", "+g+",").Replace("!= 6","!= "+g).Replace("(6)","("+g+")");
+        shared=shared.Replace("(6,","("+g+",").Replace(", 6,",", "+g+",").Replace("!= 6","!= "+g).Replace("(6)","("+g+")").Replace(", 6)",", "+g+")");
         string targeting=File.ReadAllText(Path.Combine(Base,"campaign_targeting.galaxy")).Replace("const int coopGuest = 6;","const int coopGuest = "+g+";");
         string ui=File.ReadAllText(Path.Combine(Base,"campaign_guest_ui.galaxy")).Replace("const int coopUiGuest = 6;","const int coopUiGuest = "+g+";")
             .Replace("const int coopUiOwnerRgb = -1;","const int coopUiOwnerRgb = "+hostRgb+";").Replace("const int coopUiGuestRgb = -1;","const int coopUiGuestRgb = "+guestRgb+";");
@@ -865,20 +893,24 @@ void CoopHubRecord(string lp_mission, bool lp_simulation, int lp_difficulty) {
         if(!Regex.IsMatch(s,@"^bool gv_inCinematic\b",RegexOptions.Multiline))prefix+="bool gv_inCinematic = false;\n";
         string cine;s=CinematicsForBoth(s,g,out cine);prefix+=cine;
         // Separate armies (SeparateArmies.cs): each player has their own army instead of sharing player 1's. Maps with a second
-        // human player; SC2_COOP_SEPARATE=1 tries it on a normal map (experiment).
-        bool separate=authored||Environment.GetEnvironmentVariable("SC2_COOP_SEPARATE")=="1";
+        // human player, and normal Terran maps when the host chose it (SeparateOptions.Armies, SC2_COOP_SEPARATE=1).
+        bool wanted=Separate.Armies=="separate"||Environment.GetEnvironmentVariable("SC2_COOP_SEPARATE")=="1",terran=MapInfoPlayers.Player1Race(f["MapInfo"])==1;
+        bool separate=authored||wanted&&!swarm&&terran;
+        if(wanted&&!separate)Program.Log(mission+": separate armies are for Terran Wings of Liberty missions so far; this one is played with a shared army.");
+        LastSeparate=separate;
         string sepBody="";
         if(separate) {
+            if(OwnUpgrades)AddBank(f,kit?"WCampaign":"TCampaign",guest);
             string sepDecls;s=SeparateArmies.Apply(s,guest,authored,kit,Separate,SeparateArmies.Pickups(Program.CurrentInstall,f,s),out sepDecls,out sepBody);prefix+=sepDecls;
             if(Environment.GetEnvironmentVariable("SC2_COOP_TEST_GUESTEND")=="1")AddBank(f,"CoopGuestEnd",guest);
-            shared=shared.Replace("libNtve_ge_AllianceSetting_AllyWithSharedVisionControlAndSpending","libNtve_ge_AllianceSetting_AllyWithSharedVision");
+            shared=shared.Replace("libNtve_ge_AllianceSetting_AllyWithSharedVisionControlAndSpending",authored?"libNtve_ge_AllianceSetting_AllyWithSharedVision":"CoopAutoAlliance()");
             // The guest keeps its own race and selection (the shared-army UI setup gives it player 1's race and Command Center).
             shared=Regex.Replace(shared,@"\r?\n\s*PlayerSetRace\([^;]*;","");
             shared=Regex.Replace(shared,@"\r?\n\s*UnitSelect\(UnitGroupUnit\(UnitGroup\(""CommandCenter""[^;]*;","");
             // The guest UI adapter copies player 1's minerals/supply into the guest's panel (shared army); the guest has its own now.
             ui=ui.Replace("\r\n","\n");string copy="    TriggerAddEventTimePeriodic(update, 0.125, c_timeGame);\n    TriggerExecute(update, false, false);\n";
             if(ui.Contains(copy))ui=ui.Replace(copy,"");else Program.Log(mission+": separate armies: the guest resource copy wasn't found in the UI adapter");
-            Program.Log(mission+": separate armies"+(authored?"":" (experiment)"));
+            Program.Log(mission+": separate armies"+(authored?"":" (automatic)"));
         }
         s=prefix+s;
         s=s.Replace(marker,marker+"\n    PlayerSetDifficulty(1, "+difficulty+");");
@@ -1503,7 +1535,6 @@ class CampaignRun {
         string[] direct=(Environment.GetEnvironmentVariable("SC2_COOP_TEST_MISSION")??"").Split(new[]{','},StringSplitOptions.RemoveEmptyEntries);
         // Heart of the Swarm: the hub is the planet's, chosen once the campaign state is known (BuildHubs before each hub stage).
         swarm=CampaignMaps.IsSwarm(campaignDir);
-        if(direct.Length==0&&!swarm)BuildHubs("TStory01");
         Session link=null;
         try {
             if(!Local) {
@@ -1517,8 +1548,11 @@ class CampaignRun {
                 CheckSameSetup();
                 ExchangeProfiles();
             }
+            if(Local)LocalOptions();
+            DecideUpgrades();
+            if(direct.Length==0&&!swarm)BuildHubs("TStory01");
             if(Hosting||Local)LoadSave();
-            if(Local)CopyBanks(Banks("host"),Banks("guest"));else if(Hosting)SendBanks();else ReceiveBanks(TimeSpan.FromMinutes(5));
+            if(Local)CopyBanks();else if(Hosting)SendBanks();else ReceiveBanks(TimeSpan.FromMinutes(5));
             if(swarm){swarmHub=CampaignMaps.SwarmHubFor(campaignDir,LastMap())??"ZStoryChar";Program.Log("Heart of the Swarm campaign; starting at the "+swarmHub+" hub");}
             string mission=null,chain=null;int difficulty=0;bool retry=false,replay=false;
             while(!stop.WaitOne(0)) {
@@ -1532,7 +1566,7 @@ class CampaignRun {
                     mission=chain;replay=false;Program.Log("Next: "+mission+" (the opening missions play back to back)");
                 } else if(!retry) {
                     if(swarm)BuildHubs(swarmHub);
-                    var pick=HubStage();if(pick==null)break;
+                    var pick=HubStage();StoreGuest();if(pick==null)break;
                     mission=(string)pick["mission"];difficulty=Convert.ToInt32(pick["difficulty"]);
                     // HotS travel: the other planet's hub opens next (both players).
                     if(swarm&&mission.StartsWith("ZStory",StringComparison.OrdinalIgnoreCase)){swarmHub=CampaignMaps.SwarmHubFor(campaignDir,mission);Program.Log("Travelling to "+swarmHub);continue;}
@@ -1549,7 +1583,7 @@ class CampaignRun {
                 if(swarm)swarmHub=CampaignMaps.SwarmHubFor(campaignDir,mission)??swarmHub;
                 Program.LogFile=log;
                 if(Hosting||Local){retry=RetryChosen();StoreSave();chain=retry?null:SwarmChain(mission);}
-                if(Local)CopyBanks(Banks("host"),Banks("guest"));
+                if(Local)CopyBanks();
                 else if(Hosting){SendBanks();Send(new Dictionary<string,object>{{"type","next"},{"retry",retry},{"chain",chain}});}
                 else {
                     ReceiveBanks(TimeSpan.FromMinutes(5));
@@ -1561,6 +1595,7 @@ class CampaignRun {
         } finally {
             Program.LogFile=log;
             if(saveLoaded)try{StoreSave();}catch(Exception e){Program.Log("Could not store this campaign's co-op save: "+e.Message);}
+            try{StoreGuest();}catch(Exception e){Program.Log("Could not store player 2's own upgrades: "+e.Message);}
             DisposeSpares();Curtain.Hide();
             if(tunnel!=null)tunnel.Dispose();
             Program.Log("Campaign session ended");
@@ -1573,15 +1608,17 @@ class CampaignRun {
     int hostColor=-1,guestColor=-1;
     void ExchangeProfiles() {
         Send(new Dictionary<string,object>{{"type","profile"},{"name",Program.MyName()},{"color",Program.PlayerColor},
-            {"units",Program.SeparateUnits},{"money",Program.SeparateMoney},{"speed",Program.GameSpeed}});
+            {"units",Program.SeparateUnits},{"money",Program.SeparateMoney},{"armies",Program.SeparateArmies},{"upgrades",Program.Upgrades},{"speed",Program.GameSpeed}});
         var theirs=Take(Type("profile"),30000);
         int mine=Program.PlayerColor,other=theirs==null?-1:Convert.ToInt32(theirs["color"]);
         hostColor=Hosting?mine:other;guestColor=Hosting?other:mine;
         // Separate-army choices are the host's.
-        object u,m;var from=Hosting?null:theirs;
+        object u,m,a,up;var from=Hosting?null:theirs;
         CampaignMaps.Separate=new SeparateOptions{
             Units=SeparateOptions.Clean(from!=null&&from.TryGetValue("units",out u)?(string)u:Program.SeparateUnits,SeparateOptions.UnitChoices),
-            Money=SeparateOptions.Clean(from!=null&&from.TryGetValue("money",out m)?(string)m:Program.SeparateMoney,SeparateOptions.MoneyChoices)};
+            Money=SeparateOptions.Clean(from!=null&&from.TryGetValue("money",out m)?(string)m:Program.SeparateMoney,SeparateOptions.MoneyChoices),
+            Armies=SeparateOptions.Clean(from!=null&&from.TryGetValue("armies",out a)?(string)a:Program.SeparateArmies,SeparateOptions.ArmyChoices),
+            Upgrades=SeparateOptions.Clean(from!=null&&from.TryGetValue("upgrades",out up)?(string)up:from!=null?"host":Program.Upgrades,SeparateOptions.UpgradeChoices)};
         // So is the game speed (an older launcher sends none: the speed missions always had).
         object sp;CampaignMaps.GameSpeed=Program.CleanSpeed(from==null?Program.GameSpeed:from.TryGetValue("speed",out sp)?(string)sp:"faster");
         Program.Log("Mission game speed: "+CampaignMaps.GameSpeed+(Hosting?"":" (the host's choice)"));
@@ -1665,12 +1702,12 @@ class CampaignRun {
     // were lost. Waits up to 8 s for the hub's confirmation (CoopHub bank, Saved/seq). mission: the buddy's pick (Kit: it
     // starts from a fresh snapshot, as CoopHubLaunchMission does).
     void SaveHostHub(Hub h,string mission) {
-        if(h==null||h.Who!="host"||h.Ended||h.Client.Process.HasExited)return;
-        int before=ReadHubInt("host","Saved","seq");
+        if(h==null||h.Who!="host"&&!CampaignMaps.OwnUpgrades||h.Ended||h.Client.Process.HasExited)return;
+        int before=ReadHubInt(h.Who,"Saved","seq");
         try{h.Client.Chat("-coopsave"+(mission!=null?" "+mission:""));}catch(Exception e){Program.Log("Could not ask the host's hub to save: "+e.Message);return;}
         for(int end=Environment.TickCount+8000;Environment.TickCount<end;Thread.Sleep(200))
-            if(ReadHubInt("host","Saved","seq")>before){Program.Log("The host's hub saved its campaign state");return;}
-        Program.Log("The host's hub did not confirm saving; purchases made there since the last mission may be missing");
+            if(ReadHubInt(h.Who,"Saved","seq")>before){Program.Log("The "+h.Who+"'s hub saved its campaign state");return;}
+        Program.Log("The "+h.Who+"'s hub did not confirm saving; purchases made there since the last mission may be missing");
     }
 
     // Both players see the launch: when one picks a mission, the other hub launches the same one (-cooplaunch, exactly that
@@ -1860,7 +1897,7 @@ class CampaignRun {
             }
             // Stop pressed: the host's hub keeps purchases made since its last save; tell the other launcher, so it ends cleanly
             // instead of seeing a lost connection.
-            if(Hosting||Local)SaveHostHub(hubs[0],null);
+            foreach(var h in hubs)SaveHostHub(h,null);
             if(tunnel!=null&&!tunnel.Closed)try{Send(new Dictionary<string,object>{{"type","quit"}});}catch{}
             return null;
         } finally {hubs.ForEach(CloseHub);}
@@ -1921,7 +1958,7 @@ class CampaignRun {
     // Each player's hub carries their own color (local mode: one hub per window).
     void BuildHubs(string hub) {
         foreach(var who in Local?new[]{"host","guest"}:new[]{Hosting?"host":"guest"}){int c=ColorFor(who);
-            hubMaps[who]=CampaignMaps.BuildKitHub(campaignDir,Path.Combine(settings.Workspace,"campaign","maps"),c,ChatRgb(c),Local?"-"+who:"",who=="guest",hub);}
+            hubMaps[who]=CampaignMaps.BuildKitHub(campaignDir,Path.Combine(settings.Workspace,"campaign","maps"),c,ChatRgb(c),Local?"-"+who:"",who=="guest"&&!CampaignMaps.OwnUpgrades,hub);}
         hubTitle=CampaignMaps.Title(campaignDir,hub);
     }
     // HotS: a key of the campaign state's CampaignLastInfo (ZCampaign bank): LastMap picks the planet's hub.
@@ -1946,8 +1983,7 @@ class CampaignRun {
     // --- mission stage ----------------------------------------------------------------------------------------
     void MissionStage(string mission,int difficulty) {
         int guest;string map;
-        if(Local){hostColor=ColorFor("host");guestColor=ColorFor("guest");
-            CampaignMaps.Separate=new SeparateOptions{Units=SeparateOptions.Clean(Program.SeparateUnits,SeparateOptions.UnitChoices),Money=SeparateOptions.Clean(Program.SeparateMoney,SeparateOptions.MoneyChoices)};CampaignMaps.GameSpeed=Program.GameSpeed;}
+        if(Local){hostColor=ColorFor("host");guestColor=ColorFor("guest");}
         try {map=CampaignMaps.BuildMission(campaignDir,mission,difficulty,Path.Combine(settings.Workspace,"campaign","maps",Local?"local":(Hosting?"host":"guest")),out guest,hostColor,guestColor);}
         catch(Exception e){Program.Log("Cannot play "+mission+" in co-op: "+e.Message);if(tunnel!=null)Send(new Dictionary<string,object>{{"type","ready"},{"hash","error"},{"error",e.Message}});return;}
         var ms=Copy(settings);ms.MapPath=map;ms.MapSha256=Program.Sha(File.ReadAllBytes(map));ms.Recipe=TrialPreparation.Recipe();
@@ -1963,7 +1999,7 @@ class CampaignRun {
         var session=new Session{PresetTunnel=tunnel,PresetRoots=Local?new[]{Root("host"),Root("guest")}:new[]{Root(Hosting?"host":"guest")}};
         try{session.Race=MapInfoPlayers.Player1Race(MapArchive.ReadFile(map,"MapInfo"));if(session.Race!=1)Program.Log(mission+": joining as "+(session.Race==3?"Protoss":"Zerg")+" (player 1's race)");}catch(Exception e){Program.Log("Could not read player 1's race: "+e.Message);}
         // Separate armies in the map's own slot: the guest joins with that slot's race.
-        bool guestEndsItself=Environment.GetEnvironmentVariable("SC2_COOP_SEPARATE")=="1";
+        bool guestEndsItself=CampaignMaps.LastSeparate;
         try{var info=MapArchive.ReadFile(map,"MapInfo");int second=MapInfoPlayers.SecondHuman(info);if(second==guest){session.GuestRace=MapInfoPlayers.RaceOf(info,second);guestEndsItself=true;}}catch(Exception e){Program.Log("Could not read the guest slot's race: "+e.Message);}
         string[] roles=Local?new[]{"host","guest"}:new[]{Hosting?"host":"guest"};
         if(Reuse) {
@@ -1974,8 +2010,9 @@ class CampaignRun {
         }
         // The campaign state the mission starts from (the host's banks are the campaign); kept to undo a damaged bank.
         string autosave=null;if(Hosting||Local)try{autosave=CampaignSnapshots.Autosave(settings,"host",mission);}catch(Exception e){Program.Log("Could not back up the campaign banks: "+e.Message);}
+        beforeMission=autosave;
         // The guest's own per-player banks (their own progress, written on the guest's PC): kept the same way on the guest's side.
-        string guestAutosave=null;if((Guest||Local)&&playerBanks.Count>0)try{guestAutosave=CampaignSnapshots.Autosave(settings,"guest","guest-"+mission);}catch(Exception e){Program.Log("Could not back up your campaign banks: "+e.Message);}
+        string guestAutosave=null;if((Guest||Local)&&(playerBanks.Count>0||CampaignMaps.OwnUpgrades))try{guestAutosave=CampaignSnapshots.Autosave(settings,"guest","guest-"+mission);}catch(Exception e){Program.Log("Could not back up your campaign banks: "+e.Message);}
         var stopWait=ThreadPool.RegisterWaitForSingleObject(stop,(o,t)=>session.Stop.Set(),null,-1,true);
         string sessionMode=Local?"local":(Hosting?(mode=="steam-host"?"steam-host":"host"):(mode=="steam-join"?"steam-join":"join"));
         int seq=++missionSeq;bool done=false;Thread watcher=null;
@@ -2132,7 +2169,7 @@ class CampaignRun {
     }
     void SendBanks(){SendBanks(Hosting?"host":"guest");}
     void SendBanks(string who) {
-        var m=PackBanks(Banks(who));m["round"]=round;string text=Json.Serialize(m);
+        var m=PackBanks(Banks(who));m["round"]=round;AddOwn(m);string text=Json.Serialize(m);
         if(text.Length>900000)throw new Exception("Campaign banks too large to send ("+text.Length/1024+" KB)");
         tunnel.SendControl(text);Program.Log("Sent campaign banks to your buddy ("+((Dictionary<string,object>)m["files"]).Count+" files)");
     }
@@ -2140,9 +2177,62 @@ class CampaignRun {
     void ReceiveBanks(TimeSpan timeout,string who) {
         var m=Take(Type("banks"),(int)timeout.TotalMilliseconds);
         if(m==null)throw Gone("Did not receive the campaign state from the other launcher");
-        WriteBanks(Banks(who),(Dictionary<string,object>)m["files"],((System.Collections.ArrayList)m["absent"]).Cast<string>());
+        MergeOwn(m);WriteBanks(Banks(who),(Dictionary<string,object>)m["files"],((System.Collections.ArrayList)m["absent"]).Cast<string>());
+        StoreGuest();
     }
-    void CopyBanks(string from,string to) {var m=PackBanks(from);WriteBanks(to,(Dictionary<string,object>)m["files"],(List<string>)m["absent"]);}
+    void CopyBanks() {var m=PackBanks(Banks("host"));AddOwn(m);MergeOwn(m);WriteBanks(Banks("guest"),(Dictionary<string,object>)m["files"],(List<string>)m["absent"]);StoreGuest();}
+
+    // --- separate upgrades (SeparateUpgrades): the guest's own credits, armory, research, mercenaries ------------------
+    string guestSave,beforeMission;
+    void LocalOptions() {
+        CampaignMaps.Separate=new SeparateOptions{Units=SeparateOptions.Clean(Program.SeparateUnits,SeparateOptions.UnitChoices),Money=SeparateOptions.Clean(Program.SeparateMoney,SeparateOptions.MoneyChoices),
+            Armies=SeparateOptions.Clean(Program.SeparateArmies,SeparateOptions.ArmyChoices),Upgrades=SeparateOptions.Clean(Program.Upgrades,SeparateOptions.UpgradeChoices)};
+        CampaignMaps.GameSpeed=Program.GameSpeed;
+    }
+    // Both launchers decide the same from the host's choice and the campaign's files.
+    void DecideUpgrades() {
+        bool wanted=CampaignMaps.Separate.Upgrades=="separate";
+        string why=playerBanks.Count>0?"this campaign's maps keep each player's own progress themselves":
+            swarm?"they are for Wings of Liberty campaigns so far":
+            Local&&Banks("host").Equals(Banks("guest"),StringComparison.OrdinalIgnoreCase)?"both windows of a test on one PC use the same save folder":
+            CampaignMaps.Separate.Armies!="separate"&&CampaignMaps.SeparateMissions(campaignDir).Count==0?"no mission gives player 2 an army of their own":null;
+        CampaignMaps.OwnUpgrades=wanted&&why==null;
+        if(CampaignMaps.OwnUpgrades)Program.Log("Hyperion upgrades: separate (each player has their own credits, armory, research and mercenaries)");
+        else if(wanted)Program.Log("Hyperion upgrades: separate ones are not used: "+why+".");
+    }
+    // The host's side: the id of its save, and after a mission the campaign banks as the mission started.
+    void AddOwn(Dictionary<string,object> m) {
+        if(!CampaignMaps.OwnUpgrades||!(Hosting||Local))return;
+        m["save"]=CampaignSaves.SaveId(settings,campaignDir);var before=new Dictionary<string,object>();
+        if(beforeMission!=null)foreach(var n in SeparateUpgrades.Banks){string p=Path.Combine(beforeMission,n+".SC2Bank");if(File.Exists(p))before[n]=Convert.ToBase64String(File.ReadAllBytes(p));}
+        m["before"]=before;beforeMission=null;
+    }
+    // The guest's side: puts the guest's own purchases into the host's campaign state. A new guest starts with the host's.
+    void MergeOwn(Dictionary<string,object> m) {
+        if(!CampaignMaps.OwnUpgrades||!m.ContainsKey("save")||!Regex.IsMatch((string)m["save"],"^[0-9a-f]{32}$"))return;
+        guestSave=CampaignSaves.GuestDir(settings,campaignDir,(string)m["save"]);
+        var files=(Dictionary<string,object>)m["files"];var before=(Dictionary<string,object>)m["before"];
+        foreach(var n in SeparateUpgrades.Banks) {
+            string p=Path.Combine(guestSave,n+".SC2Bank");if(!files.ContainsKey(n)||!File.Exists(p))continue;
+            try {
+                files[n]=Convert.ToBase64String(SeparateUpgrades.Merge(Convert.FromBase64String((string)files[n]),File.ReadAllBytes(p),before.ContainsKey(n)?Convert.FromBase64String((string)before[n]):null));
+                Program.Log("Player 2's own credits and upgrades kept ("+n+")");
+            } catch(Exception e) {
+                try{File.Copy(p,p+".damaged",true);}catch{}
+                Program.Log("Could not read player 2's own upgrades ("+n+": "+e.Message+"); they start again from the host's. The old file is kept as "+p+".damaged");
+            }
+        }
+    }
+    void StoreGuest() {
+        if(guestSave==null||!CampaignMaps.OwnUpgrades)return;
+        Directory.CreateDirectory(guestSave);
+        foreach(var n in SeparateUpgrades.Banks) {
+            string p=Path.Combine(Banks("guest"),n+".SC2Bank"),q=Path.Combine(guestSave,n+".SC2Bank");if(!File.Exists(p))continue;
+            byte[] b=File.ReadAllBytes(p);
+            if(!SeparateUpgrades.Readable(b)){Program.Log("Player 2's "+n+" is damaged; keeping their last saved upgrades.");continue;}
+            File.WriteAllBytes(q+".new",b);if(File.Exists(q))File.Replace(q+".new",q,null);else File.Move(q+".new",q);
+        }
+    }
     void WriteBanks(string dir,Dictionary<string,object> files,IEnumerable<string> absent) {
         Directory.CreateDirectory(dir);
         if(!backedUp.Contains(dir)) {

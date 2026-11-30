@@ -5,7 +5,7 @@ This project enables players to play CCM campaigns with each other, including sy
 
 What you need (both players)
 ----------------------------
-- Windows 10 or 11 and StarCraft II installed through Battle.net, up to date (game version 5.0.17.98310),
+- Windows 10 or 11 and StarCraft II installed through Battle.net, up to date (both on the same game version),
   English (enUS) game language.
 - This folder. Nothing from the game is included or sent between PCs: each launcher builds the mission
   from its own StarCraft II files.
@@ -81,8 +81,10 @@ Both players need the same campaign files: the campaign folder (TStory01.SC2Map 
 - Replaying a mission from the Mission Archives console works like a star map pick: both of you play it (the other hub starts the same replay at the same difficulty), it doesn't change the campaign progress, and both hubs reopen afterwards.
 
 Regarding the in-progress 2-faction mode;
-- Separate armies: a mission whose map has a second human player is played with an army each (the buddy plays that second player: own units, minerals, supply; allied with shared vision). Missions without one stay a shared army. When the campaign folder has such missions, the launcher shows a "Separate armies" row (the host's choice counts):
-  "Units the mission gives" (rescues, reinforcements): who found them (whose units are nearest), take turns, or both get them. "Mission money": both get it, or split it. Unlocks and research apply to both players; for now both use the host's campaign progress. Missions that already give the buddy their own money, tech or units keep doing so, and the launcher doesn't add player 1's on top.
+- Separate armies: a mission whose map has a second human player is played with an army each (the buddy plays that second player: own units, minerals, supply; allied with shared vision). Missions without one stay a shared army. When the campaign folder has such missions, the launcher shows how many in the "Separate armies" row (the host's choice counts):
+  "Units the mission gives" (rescues, reinforcements): who found them (whose units are nearest), take turns, or both get them. "Mission money": both get it, or split it. Mission unlocks apply to both players. Missions that already give the buddy their own money, tech or units keep doing so, and the launcher doesn't add player 1's on top.
+- Own armies in normal missions (experimental, off by default; host's choice): "Normal missions: Own armies" in the "Separate armies" row. Terran Wings of Liberty missions only. The starting units are split between you, everything either of you harvests is shared half and half, and the buddy gets supply and some extra money. Each of you has your own command center in the same spot and sees only your own; expansions work the same way. If one is destroyed, so is the other. Other buildings belong to whoever built them.
+- Hyperion upgrades (host's choice, "Separate armies" row; only for missions where each of you has an army): "Host only": the host's armory, research and mercenaries count for both, and the buddy's shops are view only. "Separate": each of you has your own credits and buys in your own hub, and each army gets its own player's upgrades. Which missions are done stays the host's. The buddy's purchases are saved on the buddy's PC, for that host's campaign; the first time they start as a copy of the host's. When the host resets the campaign, the buddy's start over too. Missions played with a shared army use the host's upgrades. Not for Heart of the Swarm or campaigns with their own per-player bank.
 - Campaigns with their own per-player bank (a bank the maps list for both players, e.g. WoL+'s "cryswolcoop"): each of you keeps your own. The launcher never copies it from the host or swaps it with the co-op save, and "Reset…" doesn't touch it; it stays in your own Banks folder. When you win a mission the buddy's side is paid too, on the buddy's PC.
 - Not yet supported in co-op: the Simulator and the Arcade (you go back to the hub).
 

@@ -207,7 +207,7 @@ class LauncherWindow : Form {
         update.SetBounds(Theme.S(M+inner-250),Theme.S(y),Theme.S(250),Theme.S(34));
         update.Click+=(s,e)=>{try{System.Diagnostics.Process.Start((update.Tag as string)??LauncherController.ReleasesPage);}catch(Exception error){Program.Log("Could not open the release page: "+error.Message);}};
         Controls.Add(update);y+=36;
-        AddLabel(this,"Two players share one army in the Wings of Liberty campaign. Both need StarCraft II 5.0.17 (English); nothing is copied between PCs.",M,y,inner,Theme.Font(13,FontStyle.Regular),Theme.Muted).Height=Theme.S(44);
+        AddLabel(this,"Two players share one army in the Wings of Liberty campaign. Both need StarCraft II (English, same version); nothing is copied between PCs.",M,y,inner,Theme.Font(13,FontStyle.Regular),Theme.Muted).Height=Theme.S(44);
         y+=52;
 
         // Setup state.
@@ -244,10 +244,10 @@ class LauncherWindow : Form {
         campaignDir.Box.TextChanged+=(s,e)=>{if(Directory.Exists(campaignDir.Text.Trim()))FillColors(SelectedColor());UpdateSeparate();};
         y+=74;
 
-        // Separate armies: only for a campaign with missions made for it (a second human player in the map). Hidden, the
-        // rows below move up by its height.
+        // Separate armies: for a campaign whose normal missions can have them (Wings of Liberty ones) or with missions made for
+        // it (a second human player in the map). Hidden, the rows below move up by its height.
         separateTitle=Section("Separate armies",y);
-        sepCard=new Card();sepCard.SetBounds(Theme.S(M),Theme.S(y+24),Theme.S(inner),Theme.S(58));Controls.Add(sepCard);
+        sepCard=new Card();sepCard.SetBounds(Theme.S(M),Theme.S(y+24),Theme.S(inner),Theme.S(98));Controls.Add(sepCard);
         AddLabel(sepCard,"Units the mission gives",18,19,170,Theme.Font(13,FontStyle.Regular),Theme.Muted);
         separateUnits=Combo(sepCard,186,11,160,false);separateUnits.Items.AddRange(UnitChoiceNames);
         separateUnits.SelectedIndex=Math.Max(0,Array.IndexOf(SeparateOptions.UnitChoices,core.SeparateUnits));
@@ -255,7 +255,17 @@ class LauncherWindow : Form {
         separateMoney=Combo(sepCard,466,11,130,false);separateMoney.Items.AddRange(MoneyChoiceNames);
         separateMoney.SelectedIndex=Math.Max(0,Array.IndexOf(SeparateOptions.MoneyChoices,core.SeparateMoney));
         separateHint=AddLabel(sepCard,"Host's choice",610,20,inner-624,Theme.Font(12,FontStyle.Regular),Theme.Muted);
-        y+=98;separateShift=Theme.S(98);firstBelowSeparate=Controls.Count;
+        AddLabel(sepCard,"Normal missions",18,59,170,Theme.Font(13,FontStyle.Regular),Theme.Muted);
+        armies=Combo(sepCard,186,51,160,false);armies.Items.AddRange(ArmyChoiceNames);
+        armies.SelectedIndex=Math.Max(0,Array.IndexOf(SeparateOptions.ArmyChoices,core.Armies));
+        separateTip.SetToolTip(armies,"Own armies: Terran missions only, experimental.");
+        AddLabel(sepCard,"Hyperion\nupgrades",362,51,104,Theme.Font(12,FontStyle.Regular),Theme.Muted).Height=Theme.S(38);
+        upgrades=Combo(sepCard,466,51,130,false);upgrades.Items.AddRange(UpgradeChoiceNames);
+        upgrades.SelectedIndex=Math.Max(0,Array.IndexOf(SeparateOptions.UpgradeChoices,core.Upgrades));
+        upgradesHint=AddLabel(sepCard,"",470,60,inner-484,Theme.Font(12,FontStyle.Regular),Theme.Muted);
+        separateTip.SetToolTip(upgrades,"Host only: both armies get the host's upgrades, and only the host can buy them.\nSeparate: each player has their own credits, armory, research and mercenaries.");
+        armies.SelectedIndexChanged+=(s,e)=>UpdateUpgrades();
+        y+=138;separateShift=Theme.S(138);firstBelowSeparate=Controls.Count;
 
         Section("You",y);y+=24;
         youCard=new Card();youCard.SetBounds(Theme.S(M),Theme.S(y),Theme.S(inner),Theme.S(58));Controls.Add(youCard);
@@ -294,21 +304,29 @@ class LauncherWindow : Form {
         ResumeLayout();
     }
     ComboBox gameSpeed;readonly ToolTip colorTip=new ToolTip();
-    Label separateTitle,separateHint;Card sepCard;ComboBox separateUnits,separateMoney;
+    Label separateTitle,separateHint;Card sepCard;ComboBox separateUnits,separateMoney,armies,upgrades;Label upgradesHint;bool mapUpgrades;
     int separateShift,firstBelowSeparate,fullHeight;bool separateShown=true;string separateFor;
     readonly List<KeyValuePair<Control,int>> belowSeparate=new List<KeyValuePair<Control,int>>();
-    static readonly string[] UnitChoiceNames={"Who found them","Take turns","Both get them"},MoneyChoiceNames={"Both get it","Split it"};
+    static readonly string[] UnitChoiceNames={"Who found them","Take turns","Both get them"},MoneyChoiceNames={"Both get it","Split it"},ArmyChoiceNames={"One shared army","Own armies"},UpgradeChoiceNames={"Host only","Separate"};
 
-    // Shows the separate-armies row when the campaign folder has missions made for it (checked once per folder).
+    // Hyperion upgrades apply where player 2 has an army; a campaign that keeps each player's progress itself decides alone.
+    void UpdateUpgrades() {
+        bool some=separateMissions.Count>0||armies.SelectedIndex==1;
+        ((Control)upgrades.Tag).Visible=some&&!mapUpgrades;upgradesHint.Visible=!some||mapUpgrades;upgradesHint.Text=mapUpgrades?"Set by the map":some?"":"Own armies only";
+    }
+
+    // Shows the separate-armies rows when the campaign folder can use them (checked once per folder).
     void UpdateSeparate() {
         string dir=campaign.Checked?campaignDir.Text.Trim():"";int count=0;
         if(dir!=""&&Directory.Exists(dir)) {
-            if(dir!=separateFor){separateFor=dir;try{separateMissions=CampaignMaps.SeparateMissions(dir);}catch{separateMissions=new List<string>();}}
+            if(dir!=separateFor){separateFor=dir;try{separateMissions=CampaignMaps.SeparateMissions(dir);}catch{separateMissions=new List<string>();}
+                try{HashSet<string> own;CampaignMaps.CampaignBanks(dir,out own);mapUpgrades=own.Count>0;}catch{mapUpgrades=false;}}
             count=separateMissions.Count;
         }
-        bool show=count>0;
-        if(show){separateTitle.Text=("Separate armies ("+count+(count==1?" mission":" missions")+")").ToUpperInvariant();
-            separateTip.SetToolTip(sepCard,"Missions where each player has their own army: "+string.Join(", ",separateMissions));}
+        bool show=dir!=""&&Directory.Exists(dir)&&(count>0||!CampaignMaps.IsSwarm(dir));
+        if(show){separateTitle.Text=(count==0?"Separate armies":"Separate armies ("+count+(count==1?" mission":" missions")+" made for them)").ToUpperInvariant();
+            separateTip.SetToolTip(sepCard,count==0?"":"Missions where each player has their own army: "+string.Join(", ",separateMissions));}
+        UpdateUpgrades();
         if(show==separateShown)return;
         separateShown=show;separateTitle.Visible=sepCard.Visible=show;
         SuspendLayout();
@@ -428,6 +446,7 @@ class LauncherWindow : Form {
         core.Address=address.Text.Trim();core.Campaign=campaign.Checked;core.CampaignDir=campaignDir.Text.Trim();
         core.PlayerName=playerName.Text.Trim();core.PlayerColor=SelectedColor();
         core.SeparateUnits=SeparateOptions.UnitChoices[Math.Max(0,separateUnits.SelectedIndex)];core.SeparateMoney=SeparateOptions.MoneyChoices[Math.Max(0,separateMoney.SelectedIndex)];
+        core.Armies=SeparateOptions.ArmyChoices[Math.Max(0,armies.SelectedIndex)];core.Upgrades=SeparateOptions.UpgradeChoices[Math.Max(0,upgrades.SelectedIndex)];
         core.GameSpeed=Program.GameSpeeds[Math.Max(0,gameSpeed.SelectedIndex)];
         await core.Start(LauncherController.SteamTarget(friend.SelectedItem,friend.Text));
     }

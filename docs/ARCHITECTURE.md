@@ -89,6 +89,7 @@ models, banks in `BankList.xml`).
 - Money and tech are mirrored to the guest, unless the map already gives the guest its own (per kind).
 - Rescued units and pickups go to whoever found them, alternate, or go to both.
 - Player 1's victory or defeat is given to the guest's slot too.
+- `Auto()`: separate armies on a normal Terran map (shared income, starting units split, supply and building budget).
 
 ## The adapters (Galaxy, `adapters/`)
 
@@ -120,6 +121,7 @@ feature-layer actions:
 | `src/TrialPreparation.cs` | Prepare: reads the install (CascLib), builds the single-mission map, adds the co-op models. |
 | `src/Campaign.cs` | `CampaignMaps` (hub and mission rewriting), `CampaignRun` (the session loop), saves, bank sync, map checker. |
 | `src/SeparateArmies.cs` | Separate-army script rewrites. |
+| `src/SeparateUpgrades.cs` | Each player's own credits and upgrades: bank merge, the guest's tech in missions. |
 | `src/ClickBridge.cs` | Guest input bridge and its overlays. |
 | `src/Tunnel.cs`, `src/Steam.cs`, `src/Upnp.cs` | Transport. |
 | `src/Curtain.cs` | Loading curtain between games; exclusive-fullscreen detection. |
@@ -136,6 +138,8 @@ There is no unit test suite; the launcher is tested by playing:
   - `SC2_COOP_TEST_HUBCHAT`, `SC2_COOP_TEST_CHAT` (type chat lines);
   - `SC2_COOP_TEST_CRASH`, `SC2_COOP_TEST_STOP`;
   - `SC2_COOP_TEST_SPEED` (game-clock report);
+  - `SC2_COOP_TEST_AUTO` (automatic separate armies: resources, supply and units every 5 s in the `CoopMission` bank);
+  - `SC2_COOP_UPGRADES` (host/separate); with `SC2_COOP_TEST_AUTO`, hub chat `-coopbuy <tech> <cost>` buys an armory upgrade;
   - `SC2_COOP_TEST_GUESTEND` (separate armies: the guest's own victory is recorded in its `CoopGuestEnd` bank).
 - **Checks:** the launcher log, window-only screenshots, and the banks the games write.
 - **Smoke test:** every mission of a campaign, picked from the hub and won by command.

@@ -35,7 +35,7 @@ class LauncherController {
     // Saved choices (filled by LoadChoices).
     public string ModeId="host",Address="",CampaignDir="";public bool Campaign;public string PlayerName="";public int PlayerColor=-1;
     // Separate-army choices (SeparateOptions ids), shown for campaigns with separate-army missions; the host's apply.
-    public string SeparateUnits=SeparateOptions.UnitChoices[0],SeparateMoney=SeparateOptions.MoneyChoices[0],GameSpeed="faster";
+    public string SeparateUnits=SeparateOptions.UnitChoices[0],SeparateMoney=SeparateOptions.MoneyChoices[0],Armies=SeparateOptions.ArmyChoices[0],Upgrades=SeparateOptions.UpgradeChoices[0],GameSpeed="faster";
 
     // Status for the window: (text, tone), and every log line. Raised on worker threads.
     public event Action<string,LaunchTone> StatusChanged;
@@ -63,13 +63,13 @@ class LauncherController {
             if(file!=null){var lines=File.ReadAllLines(file);if(lines.Length>0&&Modes.Any(m=>m.Id==lines[0].Trim()))ModeId=lines[0].Trim();if(lines.Length>1)Address=lines[1].Trim();}
         } catch { }
         Campaign=CampaignDir!="";
-        Program.LoadProfile();PlayerName=Program.PlayerName??"";PlayerColor=Program.PlayerColor;SeparateUnits=Program.SeparateUnits;SeparateMoney=Program.SeparateMoney;GameSpeed=Program.GameSpeed;
+        Program.LoadProfile();PlayerName=Program.PlayerName??"";PlayerColor=Program.PlayerColor;SeparateUnits=Program.SeparateUnits;SeparateMoney=Program.SeparateMoney;Armies=Program.SeparateArmies;Upgrades=Program.Upgrades;GameSpeed=Program.GameSpeed;
     }
 
     void SaveChoices(string dir) {
         string text=ModeId+Environment.NewLine+Address+Environment.NewLine;
         foreach(var f in new[]{ModeFile,UserFile("last-mode.txt")})try{Directory.CreateDirectory(Path.GetDirectoryName(f));File.WriteAllText(f,text);}catch{}
-        Program.PlayerName=PlayerName.Trim();Program.PlayerColor=PlayerColor;Program.SeparateUnits=SeparateUnits;Program.SeparateMoney=SeparateMoney;Program.GameSpeed=Program.CleanSpeed(GameSpeed);Program.SaveProfile();
+        Program.PlayerName=PlayerName.Trim();Program.PlayerColor=PlayerColor;Program.SeparateUnits=SeparateUnits;Program.SeparateMoney=SeparateMoney;Program.SeparateArmies=Armies;Program.Upgrades=Upgrades;Program.GameSpeed=Program.CleanSpeed(GameSpeed);Program.SaveProfile();
         if(dir!=null)foreach(var f in new[]{CampaignFolderFile,UserFile("campaign-folder.txt")})try{Directory.CreateDirectory(Path.GetDirectoryName(f));File.WriteAllText(f,dir);}catch{}
     }
 

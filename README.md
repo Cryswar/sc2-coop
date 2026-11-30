@@ -12,7 +12,7 @@ Get `SC2Coop.zip` from [Releases](../../releases), unzip it into a folder of its
 guide is [`package/README.txt`](package/README.txt) (also in the zip).
 
 Both players need:
-- Windows 10 or 11, StarCraft II through Battle.net, up to date (game version 5.0.17.98310), English (enUS).
+- Windows 10 or 11, StarCraft II through Battle.net, up to date (both on the same game version), English (enUS).
 - The same launcher version and the same campaign files.
 
 ## What works

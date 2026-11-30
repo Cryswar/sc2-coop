@@ -30,17 +30,19 @@ class TrialPreparation {
         string allowed=Path.GetFullPath(Path.Combine(Program.Base,"local/game"));
         if(!string.Equals(destination,allowed,StringComparison.OrdinalIgnoreCase))throw new Exception("Preparation writes only to this package's local/game directory");
         if(destination.StartsWith(source.TrimEnd('\\')+"\\",StringComparison.OrdinalIgnoreCase)||source.StartsWith(destination.TrimEnd('\\')+"\\",StringComparison.OrdinalIgnoreCase)||source.Equals(destination,StringComparison.OrdinalIgnoreCase))throw new Exception("Source and test copy must be separate directories");
-        string executable=Path.Combine(source,"Versions/Base98310/SC2_x64.exe");
-        if(!File.Exists(executable)||Program.Sha(File.ReadAllBytes(executable))!=OriginalExeHash)throw new Exception("This trial supports only an unmodified SC2 5.0.17.98310 executable");
+        string executable=Program.GameExe(source);
+        if(!File.Exists(executable))throw new Exception("No StarCraft II found in "+source);
+        // Version checks turned off (2026-11-29): every game update broke the launcher.
+        // if(!File.Exists(executable)||Program.Sha(File.ReadAllBytes(executable))!=OriginalExeHash)throw new Exception("This trial supports only an unmodified SC2 5.0.17.98310 executable");
         if(Directory.Exists(destination)&&Directory.EnumerateFileSystemEntries(destination).Any())throw new Exception("local/game already exists. Select its prepared trial.json instead; existing files will not be overwritten");
         Directory.CreateDirectory(destination);Program.Log("Copying SC2 into "+destination+". Original installation is read only.");
         var info=new ProcessStartInfo("robocopy.exe",Program.Q(source)+" "+Program.Q(destination)+" /E /COPY:DAT /R:1 /W:1 /XJ /NFL /NDL /NJH /NJS /NP");info.UseShellExecute=false;info.CreateNoWindow=true;
         using(var copy=Process.Start(info)){copy.WaitForExit();if(copy.ExitCode>=8)throw new Exception("SC2 copy failed (robocopy "+copy.ExitCode+")");}
-        string copyExe=Path.Combine(destination,"Versions/Base98310/SC2_x64.exe");
-        byte[] bytes=File.ReadAllBytes(copyExe);if(Program.Sha(bytes)!=OriginalExeHash)throw new Exception("Copied executable checksum mismatch");
+        string copyExe=Program.GameExe(destination);
+        byte[] bytes=File.ReadAllBytes(copyExe);// if(Program.Sha(bytes)!=OriginalExeHash)throw new Exception("Copied executable checksum mismatch");
         File.Copy(copyExe,copyExe+".original",false);
         int at=FindUnique(bytes,Encoding.ASCII.GetBytes("USER32.dll\0"));Array.Copy(Encoding.ASCII.GetBytes("sc2win.dll\0"),0,bytes,at,11);File.WriteAllBytes(copyExe,bytes);
-        File.Copy(Path.Combine(Program.Base,"sc2win.dll"),Path.Combine(destination,"Versions/Base98310/sc2win.dll"),false);
+        File.Copy(Path.Combine(Program.Base,"sc2win.dll"),Path.Combine(Path.GetDirectoryName(copyExe),"sc2win.dll"),false);
         BuildMap(destination);
     }
     static SortedDictionary<string,byte[]> Extract(string install) {
@@ -69,9 +71,10 @@ class TrialPreparation {
     // Product mode: read the player's own install (CASC, read-only) and build the map into this package's local folder.
     public static void PrepareProduct(string source) {
         source=Path.GetFullPath(source);
-        string executable=Path.Combine(source,"Versions/Base98310/SC2_x64.exe");
-        if(!File.Exists(executable))throw new Exception("No StarCraft II 5.0.17.98310 found in "+source+" (expected Versions/Base98310/SC2_x64.exe). Select the StarCraft II folder and make sure the game is up to date.");
-        if(Program.Sha(File.ReadAllBytes(executable))!=OriginalExeHash)throw new Exception("Your StarCraft II executable is a different build than this launcher supports (5.0.17.98310)");
+        string executable=Program.GameExe(source);
+        if(!File.Exists(executable))throw new Exception("No StarCraft II found in "+source+" (expected Versions/BaseNNNNN/SC2_x64.exe). Select the StarCraft II folder and make sure the game is up to date.");
+        // Version check turned off (2026-11-29).
+        // if(Program.Sha(File.ReadAllBytes(executable))!=OriginalExeHash)throw new Exception("Your StarCraft II executable is a different build than this launcher supports (5.0.17.98310)");
         BuildMap(source,true);
     }
     // Map recipe: bump RecipeVersion when BuildMap's script edits change; the adapter files are hashed.

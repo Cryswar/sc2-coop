@@ -4,6 +4,16 @@ void CoopCopyAlliance(int id, int other) {
     PlayerSetAlliance(other, id, 6, PlayerGetAlliance(other, id, 1));
 }
 
+// libNtve_gf_SetAlliance clears every aspect before it sets them, so calling it each second broke the alliance for a moment
+// each second. Only when something differs.
+int coopAllianceSetting = -1;
+void CoopAllyGuest(int setting) {
+    if (setting == coopAllianceSetting && PlayerGetAlliance(1, c_allianceIdPassive, 6) && PlayerGetAlliance(6, c_allianceIdPassive, 1) &&
+        PlayerGetAlliance(1, c_allianceIdVision, 6) && PlayerGetAlliance(6, c_allianceIdVision, 1)) { return; }
+    coopAllianceSetting = setting;
+    libNtve_gf_SetAlliance(1, 6, setting);
+}
+
 // Called after the original mission establishes its faction relationships (and again every second, as missions change
 // them). Everything except control and spending: hostility, but also vision, so AI allies who share their vision with
 // player 1 (e.g. an AI Raynor) share it with the guest too; and help, chat, defeat, pushing.
@@ -22,7 +32,7 @@ void CoopSharedControlInit() {
         }
         other += 1;
     }
-    libNtve_gf_SetAlliance(1, 6,
+    CoopAllyGuest(
         libNtve_ge_AllianceSetting_AllyWithSharedVisionControlAndSpending);
 }
 

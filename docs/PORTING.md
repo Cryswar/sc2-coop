@@ -89,7 +89,9 @@ What the launcher does with such a map:
   are dead" (defeat only when both armies are gone) work for either player. If your script already counts the guest's
   units itself (any `UnitGroup(..., <guest>, ...)`), this is skipped for the whole map.
 - Money and tech: every `PlayerModifyProperty*` and `TechTree*` setter for player 1 also applies to the guest (starting
-  minerals, unlocks, research); the campaign's armory upgrades are applied to the guest at start. Launcher setting
+  minerals, unlocks, research); the host's campaign tech (unit unlocks, armory, research, mercenaries) is applied to the
+  guest when the mission loads, with both campaign libraries, and tech a mod's own library gives player 1 in the first
+  seconds is copied once (both kinds of two-army map). Launcher setting
   "Mission money": both get it (default) or split it (only mission income once under way: half each).
 - Resource pickups: Liberty pallets (game data: the pallet's `PickupMinerals100`/`PickupGas100` ability pays whoever walks
   over it), other data pickups found in the map's or its mods' ability/effect data, and Kit's scripted
@@ -109,8 +111,8 @@ What the launcher does with such a map:
   gave the guest its own money got it twice.
 - Mission end: player 1's victory or defeat (the libraries' `GameOver` is for player 1 only) is given to the guest's slot
   right after, so triggers on `TriggerAddEventPlayerLeft(..., c_gameResultVictory)` run for the guest too, on the guest's PC.
-- Not yet: separate credits/research/upgrades from each player's own hub (both use the host's campaign progress), unless the
-  map keeps them in its own player banks (next section).
+- Credits, armory, research and mercenaries: the host's for both, or each player's own ("Hyperion upgrades", below), unless
+  the map keeps them in its own player banks (next section).
 
 ### Player banks: each player's own progress (built 2026-10-25)
 
@@ -124,6 +126,9 @@ The launcher treats a bank listed for player 1 and for any other player as a **p
 - backed up on each side before every mission and restored if a crash damaged it;
 - listed in the launcher log ("Per-player banks ...").
 
+The campaign libraries' own banks (`TCampaign`, `ZCampaign`, `PCampaign`, `CampaignPS`, `WCampaign`, `WArmy`, `WStory`, ...)
+never count: listed for a second player or not, they are the campaign's progress and come from the host. Use your own name.
+
 To pay each player at the end, use a victory trigger per player (`TriggerAddEventPlayerLeft(t, c_playerAny,
 c_gameResultVictory)`, then `BankLoad(..., EventPlayer())`, change it, `BankSave`): it runs for player 1 on the host's PC
 and for the guest on the guest's PC. The event fires twice per player; give the trigger the condition
@@ -131,15 +136,49 @@ and for the guest on the guest's PC. The event fires twice per player; give the 
 (an unlisted `BankLoad` returns an empty bank, and saving it wipes the file). Tested 2026-10-25 in local mode
 (`SC2_COOP_TEST_GUESTEND=1` records the guest's victory in its `CoopGuestEnd` bank). Example: WoL+ (`cryswolcoop`: credits, upgrades, research, mercenaries, unlocks).
 
-**Planned: hub purchases and progress (decided 2026-10-22, not built).** One setting for two-faction (separate armies)
-campaigns, covering mission money, Hyperion armory upgrades and research together: "player 1's bank is what counts" (both
-use the host's progress) or "each player's money, upgrades and research are tracked in their own bank". One-army (Archon)
-play always uses the host's bank. Open: what the buddy's hub allows in Archon play. Either block purchases there, or let
-the buddy spend the shared (host's) credits with a clear notice. Vanilla WoL has no refunds, so an accidental purchase
-can't be undone; Kit campaigns refund for free. Today the buddy's purchases only count if the buddy starts the mission.
+### Hyperion upgrades: Host only / Separate (built 2026-11-29)
 
-The settings row appears in the launcher only when the campaign folder has at least one such map. `SC2_COOP_SEPARATE=1`
-still tries the same thing on a normal one-human map (cloned slot plus copies of player 1's starting units).
+The host's choice, for missions with two armies, authored or automatic (`SeparateUpgrades.cs`, `SC2_COOP_UPGRADES=separate`).
+"Host only" (default): the host's purchases count for both and the buddy's shops are view only. "Separate": each player has
+their own credits, armory, research and mercenaries; which missions are done and open stays the host's.
+- **Not used** when the campaign has player banks (the maps decide), in Heart of the Swarm, or when no mission has two armies.
+  Missions played with a shared army always use the host's upgrades.
+- **Nothing to prepare** in a map whose campaign tech comes from Blizzard's library (`TCampaign`) or WoL@Kit (`WCampaign`). A mod
+  that stores purchases elsewhere needs a player bank, or an entry in the section lists in `SeparateUpgrades.cs`.
+- **Banks:** the guest's launcher merges: the host's bank, with the guest's own purchase sections (and credits) put in. What a
+  mission itself changes there (unlocks, gifts) reaches the guest too, unless the guest's own value differs. Replays and
+  crashes change nothing.
+- **Save:** on the guest's PC, `%LOCALAPPDATA%\SC2Coop\saves-guest\<campaign>\<id>`, one per host's save (`coop-id.txt` in it).
+  "Start over" makes a new id, so the guest starts over too. A new guest starts with a copy of the host's purchases.
+- **Rewards:** Blizzard's hub pays the last mission's reward when it opens; each player's hub pays its own player.
+- **Missions:** the guest's slot gets the guest's tech right after player 1's is applied. What differs because of purchases is
+  remembered, so the copy of player 1's other tech (a mod's gifts, the mission's rules) leaves it alone.
+- TRaynor01-03 reset purchases for player 1 (Blizzard's library), so also for the guest.
+- Known limits: missions won without this guest (with another buddy, or with "Host only") pay them nothing; a Mission Archives
+  replay gives player 1 the tech of that time and the guest their current one.
+
+The "mission-given units" and "money" settings apply to these maps.
+
+### Automatic separate armies on normal maps (built 2026-11-29, off by default)
+
+Launcher setting "Normal missions: Own armies" (the host's choice; `SC2_COOP_ARMIES=separate` in tests) plays a one-human map
+with two armies, with nothing prepared in the map. Terran player 1 and Wings of Liberty only; other missions stay shared.
+- **Income:** whatever either player harvests is split half and half, when it is delivered. Resources are whole numbers, so
+  the odd unit is carried per player and resource (trips of 5 go 3/2, then 2/3). Money the mission gives isn't harvested
+  income; "Mission money" decides about it as above.
+- **Starting units:** when the opening scene is over, every other unit of each type that uses supply goes to the guest and
+  keeps its order; units that arrive by dropship are dealt out as they step off. Player 1 keeps heroes, structures, units that use no supply, and units the script refers to
+  (`UnitFromId(n)`, unit globals).
+- **Supply:** the guest's supply made and limit are raised to player 1's once; its own depots add to that.
+- **Bases:** every finished building that takes minerals back (any type, whoever owns it, whenever it appears) gets a twin of
+  the other player's in the same spot, with the same life. Each player sees only their own (actor message `SetFilter Ally`;
+  sent again when the type changes). If one dies, so does the other. While one is lifted off elsewhere, both show
+  (`ClearFilter`) and are on their own. An expansion therefore costs whoever builds it, and both get one.
+- **Other buildings:** none are given. Once player 1 has a base, the guest gets half of what its other finished buildings
+  cost, once.
+- While the guest owns no unit (hero missions, the opening, a lost army), player 1's units are shared as in a normal mission.
+- Resource pickups follow "Mission money" as above, also when the mission's script only counts them (achievements).
+- Not yet: Zerg/Protoss.
 
 ### Other campaigns
 
@@ -151,8 +190,7 @@ still tries the same thing on a normal one-human map (cloned slot plus copies of
   launch calls and the mission's library calls; nothing to set. Hub: `libCamp_gf_LaunchMission` is replaced by the
   launcher's copy of it (A/B choice, briefing, PrepareForMission, game over) that records the final pick; `-cooplaunch
   TRaynor01` works (after the mission briefing plays). Missions: `-coopwin/-coopwinnow/-cooplose` use libCamp's names,
-  `-coopobj <objective id> [fail]` takes the engine objective id. Not yet: Blizzard's Mission Archives replays and the
-  guest's campaign tech in separate armies (see the table).
+  `-coopobj <objective id> [fail]` takes the engine objective id. 
 - Assessment (2026-10-21: UED 3.0.3, WoL Nod 1.1, RaptorX's 3-Race Nightmare, WoL+ CCM): all keep
   Blizzard's hub and campaign library (`libCamp`, Liberty/LibertyStory), with the same five `libCamp_gf_LaunchMission(mapID,
   simulation, difficulty)` calls in the hub script, so one "vanilla" adapter covers them. Kit's libraries are a renamed copy of
@@ -165,7 +203,7 @@ still tries the same thing on a normal one-human map (cloned slot plus copies of
   | `libWCMI_gf_ZS_SetMissionObjectiveState` | none needed | Vanilla missions call `ObjectiveSetState` themselves (already rerouted); libCamp only stores a number. |
   | `libWCMI_gf_GameOver/GameIsOver`, `libWCMI_gt_WM_VictoryContinue` (test commands) | `libCamp_gf_RunMissionVictorySequence`, score-screen continue | Needs its own game-over flag. |
   | Banks (BankList.xml) | TCampaign, CampaignPS, TStory01, one per mission | Plain unsigned player-1 banks; the existing sync works as is. |
-  | `libWoLC_gf_WC_ApplyTech(player)` (separate armies) | `libCamp_gf_TS_UpdateTechStates()` | Player 1 only; the guest's campaign tech needs another way (open). |
+  | `libWoLC_gf_WC_ApplyTech(player)` (separate armies) | `libCamp_gf_ApplyCampaignTech(player)` | Takes a player, but reads one set of global arrays (swapped for the guest's own upgrades). |
   | Mission Archives (Kit library) | Blizzard's archives | Not looked at yet. |
 
   Runtime (2026-10-18): Blizzard's TStory01, repacked, runs as an API game (intro, mission select, launch); `RequestGameInfo`

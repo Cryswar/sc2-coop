@@ -56,6 +56,20 @@ rewrites campaign maps. How the launcher fits together: [ARCHITECTURE.md](ARCHIT
 - **Command-line display options override the player's settings.** `-displayMode 0 -windowwidth/-windowheight` forces
   windowed mode and may be saved over the player's choice. Only use them on test profiles.
 
+- **Don't pin the game version.** A game update leaves the old `Versions\BaseNNNNN` folder behind, empty. The launcher starts the
+  newest one that has an exe; its build and hash checks are commented out (2026-11-29: 98745 broke every install).
+- **A change of owner stops the unit.** After `UnitSetOwner` a mining worker stands idle; give it its order back
+  (`OrderSetPlayer` + `UnitIssueOrder`). One that carries cargo ignores a right-click on minerals until it has returned it.
+  Geysers match the RawResource filter too.
+- **Workers return cargo only to their own player's base.** None of the eleven alliance aspects changes that, all on at once
+  included (98745, 2026-11-29): the worker holds its return order and waits. Give each player a base.
+- **`libNtve_gf_SetAlliance` clears every aspect before it sets them.** Don't call it every second; only when something differs.
+- **Hiding a unit from the other player:** `libNtve_gf_SendActorMessageToUnit(u, "SetFilter Ally")` hides it from allies,
+  `"ClearFilter"` shows it again (`"SetFilter Neutral"` doesn't). The unit and its footprint stay.
+- **Collected totals:** `c_playerPropMineralsCollected` counts harvested minerals, not what triggers add; its
+  `TriggerAddEventPlayerPropChange` event fires for every delivery. Supply added with `c_playerPropSuppliesMade` stays when
+  depots come and go (all measured 2026-11-29).
+
 ## Campaign libraries (Blizzard's `libCamp`, WoL@Kit's `libWoLC`)
 
 A mission the launcher starts is not a transition map: `GameIsTransitionMap()` is false, which the libraries read as
@@ -113,6 +127,14 @@ A mission the launcher starts is not a transition map: `GameIsTransitionMap()` i
 - **Per-player banks got the host's copy.** A map listing a bank for player 1 and for the guest's slot (WoL+'s
   `cryswolcoop`, players 1 and 14) keeps each player's own progress in it; the host -> guest sync copied the host's over
   the guest's (2026-10-25). Fix: a bank listed for player 1 and any other player is never synced or swapped.
+- **One map made the whole campaign's progress per-player.** A single map listing `WCampaign` and its siblings for a second
+  player (2026-11-29, a map copied from a co-op one) made them player banks for the campaign, so the host's progress was no
+  longer sent to the guest, saved or reset (v0.2.0). Fix: the libraries' own banks never count as player banks.
+- **The guest's slot started with extra upgrades** (2026-11-29): WoL@Kit's tech setup gave the cloned slot six upgrades player 1
+  didn't have. Fix: in automatic two-army missions they are taken away once, at the start.
+- **Reading every map whole to get one file** made the launcher window 7 s slower to open (2026-11-29): use
+  `MapArchive.ReadFile`.
+- **A disabled flat drop-down draws a white box** in WinForms; hide it and show a label instead.
 - **The guest never wins.** The campaign libraries end a mission with `GameOver` for player 1 only, so a map's
   victory trigger for the guest (`TriggerAddEventPlayerLeft(..., c_gameResultVictory)`, e.g. WoL+ paying each player)
   never ran for the guest (2026-10-25). Fix: when player 1 leaves with a result, the guest's slot gets the same, and the
@@ -149,6 +171,11 @@ A mission the launcher starts is not a transition map: `GameIsTransitionMap()` i
   - Falling back to the map's own scroll after a minimap click makes the position stale again, and the keys flip back
     and forth between the two.
   - Fix: hold the key press until the next camera report.
+
+- **Snapshot banks look like the campaign bank.** Each mission's own bank has the same `TechStatus`/`MercStatus` sections as
+  `TCampaign`. Merge only the campaign bank, or restarts get the wrong player's purchases.
+- **Copying tech by comparing players undoes separate purchases.** Anything that "gives the guest what player 1 has" must
+  know which differences are bought on purpose (`CoopOwnScan`).
 
 ## Testing
 

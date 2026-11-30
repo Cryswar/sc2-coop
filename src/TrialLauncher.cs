@@ -93,7 +93,7 @@ class GameClient : IDisposable {
         Directory.CreateDirectory(Path.Combine(root,"Documents/StarCraft II"));
         if(!settings.Product)File.WriteAllText(Path.Combine(root,"Documents/StarCraft II/Variables.txt"),"displayMode=0\nwidth=1280\nheight=720\nGraphicsOptionOverallQuality=0\nselectuncontrolable=true\n");
         var listener=new System.Net.Sockets.TcpListener(IPAddress.Loopback,0);listener.Start();ApiPort=((IPEndPoint)listener.LocalEndpoint).Port;listener.Stop();
-        var info=new ProcessStartInfo(Path.Combine(settings.Install,"Versions/Base98310/SC2_x64.exe"));
+        var info=new ProcessStartInfo(Program.GameExe(settings.Install));
         info.WorkingDirectory=Path.Combine(settings.Install,"Support64");info.UseShellExecute=false;
         info.CreateNoWindow=true;info.WindowStyle=visible?ProcessWindowStyle.Normal:ProcessWindowStyle.Hidden;
         info.Arguments="-listen 127.0.0.1 -port "+ApiPort+" -dataDir "+Program.Q(settings.Install)+" -tempDir "+Program.Q(Path.Combine(root,"temp"));
@@ -126,8 +126,9 @@ class GameClient : IDisposable {
         }
         if(Socket==null) {Process.Kill();throw new Exception("SC2 API startup timed out");}
         var ping=Request(19,new byte[0],10).M(19);
-        if(ping.N(4)!=98310||ping.S(2)!="9C1F3D3D30CA252E33FC67CA05CBE1EA") {Dispose();throw new Exception("SC2 build/data version does not match this trial");}
-        log("SC2 "+ping.S(1)+" verified");
+        // Version check turned off (2026-11-29): every game update broke the launcher.
+        // if(ping.N(4)!=98310||ping.S(2)!="9C1F3D3D30CA252E33FC67CA05CBE1EA") {Dispose();throw new Exception("SC2 build/data version does not match this trial");}
+        log("SC2 "+ping.S(1)+" started");
     }
     public Wire Request(int field,byte[] body,int timeout) {
         lock(gate) {
@@ -562,7 +563,7 @@ class Program {
     // or an RGB (TeamColors.IsRgb; "#RRGGBB" in the profile file).
     public static string PlayerName;public static int PlayerColor=-1;
     // Separate-army choices (SeparateOptions; the host's apply): mission-given units and mission money.
-    public static string SeparateUnits=SeparateOptions.UnitChoices[0],SeparateMoney=SeparateOptions.MoneyChoices[0];
+    public static string SeparateUnits=SeparateOptions.UnitChoices[0],SeparateMoney=SeparateOptions.MoneyChoices[0],SeparateArmies=SeparateOptions.ArmyChoices[0],Upgrades=SeparateOptions.UpgradeChoices[0];
     // Mission game speed (the host's applies; -coopspeed in a mission changes it). Faster: what API games ran at before.
     public static readonly string[] GameSpeeds={"slower","slow","normal","fast","faster"};
     public static string GameSpeed="faster";
@@ -571,15 +572,17 @@ class Program {
     public static void LoadProfile() {
         try{if(File.Exists(ProfileFile)){var l=File.ReadAllLines(ProfileFile);PlayerName=l.Length>0?l[0].Trim():"";PlayerColor=l.Length>1?TeamColors.Parse(l[1]):-1;
             if(l.Length>2)SeparateUnits=SeparateOptions.Clean(l[2].Trim(),SeparateOptions.UnitChoices);if(l.Length>3)SeparateMoney=SeparateOptions.Clean(l[3].Trim(),SeparateOptions.MoneyChoices);
-            if(l.Length>4)GameSpeed=CleanSpeed(l[4]);}}catch{}
+            if(l.Length>4)GameSpeed=CleanSpeed(l[4]);if(l.Length>5)SeparateArmies=SeparateOptions.Clean(l[5].Trim(),SeparateOptions.ArmyChoices);if(l.Length>6)Upgrades=SeparateOptions.Clean(l[6].Trim(),SeparateOptions.UpgradeChoices);}}catch{}
         if(Environment.GetEnvironmentVariable("SC2_COOP_UNITS")!=null)SeparateUnits=SeparateOptions.Clean(Environment.GetEnvironmentVariable("SC2_COOP_UNITS"),SeparateOptions.UnitChoices);
         if(Environment.GetEnvironmentVariable("SC2_COOP_MONEY")!=null)SeparateMoney=SeparateOptions.Clean(Environment.GetEnvironmentVariable("SC2_COOP_MONEY"),SeparateOptions.MoneyChoices);
+        if(Environment.GetEnvironmentVariable("SC2_COOP_ARMIES")!=null)SeparateArmies=SeparateOptions.Clean(Environment.GetEnvironmentVariable("SC2_COOP_ARMIES"),SeparateOptions.ArmyChoices);
+        if(Environment.GetEnvironmentVariable("SC2_COOP_UPGRADES")!=null)Upgrades=SeparateOptions.Clean(Environment.GetEnvironmentVariable("SC2_COOP_UPGRADES"),SeparateOptions.UpgradeChoices);
         if(Environment.GetEnvironmentVariable("SC2_COOP_SPEED")!=null)GameSpeed=CleanSpeed(Environment.GetEnvironmentVariable("SC2_COOP_SPEED"));
         // Test/CLI overrides.
         if(Environment.GetEnvironmentVariable("SC2_COOP_NAME")!=null)PlayerName=Environment.GetEnvironmentVariable("SC2_COOP_NAME");
         if(Environment.GetEnvironmentVariable("SC2_COOP_COLOR")!=null)PlayerColor=TeamColors.Parse(Environment.GetEnvironmentVariable("SC2_COOP_COLOR"));
     }
-    public static void SaveProfile(){try{Directory.CreateDirectory(Path.GetDirectoryName(ProfileFile));File.WriteAllLines(ProfileFile,new[]{PlayerName??"",TeamColors.Format(PlayerColor),SeparateUnits,SeparateMoney,GameSpeed});}catch{}}
+    public static void SaveProfile(){try{Directory.CreateDirectory(Path.GetDirectoryName(ProfileFile));File.WriteAllLines(ProfileFile,new[]{PlayerName??"",TeamColors.Format(PlayerColor),SeparateUnits,SeparateMoney,GameSpeed,SeparateArmies,Upgrades});}catch{}}
     // The name StarCraft II shows for this player (chat, pings): the chosen one, else the Windows user name.
     public static string MyName() {
         string n=(PlayerName??"").Trim();if(n=="")n=Environment.UserName;
@@ -598,15 +601,28 @@ class Program {
         s.Install=Path.GetFullPath(Path.Combine(Path.GetDirectoryName(path),s.Install));
         s.Workspace=Path.GetFullPath(Path.Combine(Path.GetDirectoryName(path),s.Workspace));return s;
     }
+    // The game executable: the newest Versions\BaseNNNNN that has one (an update leaves the old build's folder behind, empty).
+    public static string GameExe(string install) {
+        string best=null;int build=-1;string dir=Path.Combine(install,"Versions");
+        if(Directory.Exists(dir))foreach(var d in Directory.GetDirectories(dir,"Base*")) {
+            int n;string exe=Path.Combine(d,"SC2_x64.exe");
+            if(int.TryParse(Path.GetFileName(d).Substring(4),out n)&&n>build&&File.Exists(exe)){build=n;best=exe;}
+        }
+        return best??Path.Combine(dir,"Base98310","SC2_x64.exe");
+    }
     public static void Validate(Settings s) {
-        string exe=Path.Combine(s.Install,"Versions/Base98310/SC2_x64.exe");
+        string exe=GameExe(s.Install);
         if(s.Product) {
-            if(!File.Exists(exe)||Sha(File.ReadAllBytes(exe))!="541a027834eb1c9d0004baa24568e3b07670df479f17256b475609a9158ac9f4")throw new Exception("This build supports StarCraft II 5.0.17.98310 only; your game is missing or a different version. Prepare again after updating, or ask for a matching launcher.");
+            if(!File.Exists(exe))throw new Exception("No StarCraft II found in "+s.Install+" (expected Versions/BaseNNNNN/SC2_x64.exe). Prepare again with the right folder.");
+            // Version check turned off (2026-11-29): every game update broke the launcher.
+            // if(!File.Exists(exe)||Sha(File.ReadAllBytes(exe))!="541a027834eb1c9d0004baa24568e3b07670df479f17256b475609a9158ac9f4")throw new Exception("This build supports StarCraft II 5.0.17.98310 only; your game is missing or a different version. Prepare again after updating, or ask for a matching launcher.");
         } else {
-            if(!File.Exists(exe+".original")||Sha(File.ReadAllBytes(exe+".original"))!="541a027834eb1c9d0004baa24568e3b07670df479f17256b475609a9158ac9f4")throw new Exception("Expected a prepared, independent copy of SC2 build 98310");
+            if(!File.Exists(exe+".original"))throw new Exception("Expected a prepared, independent copy of SC2");
+            // Version check turned off (2026-11-29).
+            // if(!File.Exists(exe+".original")||Sha(File.ReadAllBytes(exe+".original"))!="541a027834eb1c9d0004baa24568e3b07670df479f17256b475609a9158ac9f4")throw new Exception("Expected a prepared, independent copy of SC2 build 98310");
             byte[] original=File.ReadAllBytes(exe+".original");int at=TrialPreparation.FindUnique(original,Encoding.ASCII.GetBytes("USER32.dll\0"));Array.Copy(Encoding.ASCII.GetBytes("sc2win.dll\0"),0,original,at,11);
             if(Sha(File.ReadAllBytes(exe))!=Sha(original))throw new Exception("Prepared executable checksum mismatch");
-            if(Sha(File.ReadAllBytes(Path.Combine(s.Install,"Versions/Base98310/sc2win.dll")))!=Sha(File.ReadAllBytes(Path.Combine(Base,"sc2win.dll"))))throw new Exception("Folder isolation DLL checksum mismatch");
+            if(Sha(File.ReadAllBytes(Path.Combine(Path.GetDirectoryName(exe),"sc2win.dll")))!=Sha(File.ReadAllBytes(Path.Combine(Base,"sc2win.dll"))))throw new Exception("Folder isolation DLL checksum mismatch");
         }
         if(Path.GetFileName(s.MapName)!=s.MapName)throw new Exception("MapName must be a filename");
         if(s.Recipe!=TrialPreparation.Recipe())throw new Exception("This launcher version changes the mission map; click Prepare again");
