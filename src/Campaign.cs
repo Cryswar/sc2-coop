@@ -100,13 +100,33 @@ static class MapArchive {
     static uint[] Decrypt(byte[] d,int at,int count,uint key){unchecked{var r=new uint[count];uint seed=0xeeeeeeee;
         for(int i=0;i<count;i++){seed+=T[0x400+(key&255)];uint v=BitConverter.ToUInt32(d,at+i*4)^(key+seed);r[i]=v;key=((~key<<21)+0x11111111)|(key>>11);seed=v+seed+(seed<<5)+3;}return r;}}
 
-    public static SortedDictionary<string,byte[]> Read(string path){return Read(path,null);}
-    // One file (e.g. DocumentInfo) without unpacking the whole archive; null if absent.
+    // One file (e.g. DocumentInfo), reading only its part of the archive (hubs and mods can be 100 MB and more); null if absent.
     public static byte[] ReadFile(string path,string name) {
         if(Directory.Exists(path)){string f=Path.Combine(path,name);return File.Exists(f)?File.ReadAllBytes(f):null;}
-        byte[] v;return Read(path,name).TryGetValue(name,out v)?v:null;
+        using(var f=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete)) {
+            Func<long,int,byte[]> at=(pos,n)=>{
+                if(n<0||pos<0||pos+n>f.Length)throw new InvalidDataException(Path.GetFileName(path)+": damaged MPQ archive");
+                var b=new byte[n];f.Position=pos;int got=0;while(got<n){int k=f.Read(b,got,n-got);if(k<=0)throw new EndOfStreamException(path);got+=k;}return b;
+            };
+            byte[] h=at(0,16);long o=0;
+            if(h[0]=='M'&&h[1]=='P'&&h[2]=='Q'&&h[3]==0x1b)o=BitConverter.ToUInt32(h,8);
+            h=at(o,32);if(h[0]!='M'||h[1]!='P'||h[2]!='Q'||h[3]!=0x1a)throw new InvalidDataException(Path.GetFileName(path)+" is not an MPQ archive");
+            int sectorSize=512<<BitConverter.ToUInt16(h,14),htn=BitConverter.ToInt32(h,24),btn=BitConverter.ToInt32(h,28);
+            if(htn<=0||btn<0||htn>1<<24||btn>1<<24)throw new InvalidDataException(Path.GetFileName(path)+": damaged MPQ archive");
+            var ht=Decrypt(at(o+BitConverter.ToUInt32(h,16),htn*16),0,htn*4,Hash("(hash table)",3));
+            uint a=Hash(name,1),c=Hash(name,2);int start=(int)(Hash(name,0)%(uint)htn);
+            for(int k=0;k<htn;k++) {
+                int j=(start+k)%htn;if(ht[j*4+3]==0xFFFFFFFF)return null;
+                if(ht[j*4]!=a||ht[j*4+1]!=c)continue;
+                uint bi=ht[j*4+3];if(bi>=btn)continue;
+                var bt=Decrypt(at(o+BitConverter.ToUInt32(h,20),btn*16),0,btn*4,Hash("(block table)",3));
+                byte[] block=at(o+bt[bi*4],(int)bt[bi*4+1]);
+                return ReadBlock(block,0,new uint[]{0,bt[bi*4+1],bt[bi*4+2],bt[bi*4+3]},0,sectorSize,name);
+            }
+            return null;
+        }
     }
-    static SortedDictionary<string,byte[]> Read(string path,string only) {
+    public static SortedDictionary<string,byte[]> Read(string path) {
         var files=new SortedDictionary<string,byte[]>(StringComparer.OrdinalIgnoreCase);
         if(Directory.Exists(path)){foreach(var f in Directory.GetFiles(path,"*",SearchOption.AllDirectories))files[f.Substring(path.Length).TrimStart('\\','/').Replace('/','\\')]=File.ReadAllBytes(f);return files;}
         byte[] d=File.ReadAllBytes(path);int o=0;
@@ -121,7 +141,6 @@ static class MapArchive {
                 if(ht[j*4]==a&&ht[j*4+1]==b){int bi=(int)ht[j*4+3];if(bi>=btn)continue;return ReadBlock(d,o,bt,bi,sectorSize,name);}}
             return null;
         };
-        if(only!=null){var one=readFile(only);if(one!=null)files[only]=one;return files;}
         var listfile=readFile("(listfile)");if(listfile==null)throw new InvalidDataException(Path.GetFileName(path)+" has no listfile");
         foreach(var n in Encoding.UTF8.GetString(listfile).Split(new[]{'\r','\n',';'},StringSplitOptions.RemoveEmptyEntries)) {
             if(n=="(listfile)"||n=="(attributes)")continue;var data=readFile(n);if(data!=null)files[n]=data;
@@ -157,29 +176,112 @@ static class MapArchive {
 }
 
 // MapInfo player table (versions 17..39, port of mapinfo_codec.py): adds a user slot cloned from player 1.
-// A campaign's name for its co-op save folder: the title in its metadata.txt (Custom Campaign Manager format), else the
-// folder name (with the parent's when the folder has a generic name such as "campaign").
+// Which co-op save a campaign has. The save folder's name is the campaign's title (metadata.txt), else its folder's name; but
+// titles aren't unique and folders move, so campaign-saves.txt next to the saves remembers which campaign in which folder uses
+// which save (lines of folder, identity, save; tab-separated). The identity is the mod's own coop.id if it has one, else the
+// title. The launcher settles it when a campaign is hosted or reset (Resolve), asking the player when it can't know;
+// command-line runs never ask.
 static class CampaignSaves {
-    public static string Id(string campaignDir) {
-        string dir=campaignDir.TrimEnd('\\','/'),name=null;
-        try {
-            string meta=Path.Combine(dir,"metadata.txt");
-            if(File.Exists(meta))foreach(var line in File.ReadAllLines(meta))if(line.StartsWith("title=",StringComparison.OrdinalIgnoreCase)){name=line.Substring(6).Trim();break;}
-        } catch { }
-        if(string.IsNullOrEmpty(name)) {
+    class Row {public string Folder,Identity,Save;}
+    static string Clean(string name) {
+        foreach(var c in Path.GetInvalidFileNameChars())name=name.Replace(c,'_');
+        name=name.Trim();if(name.Length>80)name=name.Substring(0,80);
+        // Windows drops dots and spaces at the end, so ".." would be the folder above.
+        name=name.TrimEnd('.',' ');
+        if(name=="")return "Campaign";
+        return Regex.IsMatch(name,@"^(con|prn|aux|nul|com\d|lpt\d)(\.|$)",RegexOptions.IgnoreCase)?"_"+name:name;
+    }
+    // The campaign's plain name: its title, else its folder's name (with the parent's when that is a generic one like "campaign").
+    public static string BaseName(string campaignDir) {
+        string dir=campaignDir.TrimEnd('\\','/'),name=CampaignMetadata.Read(dir).Title;
+        if(name=="") {
             name=Path.GetFileName(dir);
             if(Regex.IsMatch(name,"^(campaign|maps)$",RegexOptions.IgnoreCase))name=Path.GetFileName(Path.GetDirectoryName(dir))+" "+name;
         }
-        foreach(var c in Path.GetInvalidFileNameChars())name=name.Replace(c,'_');
-        return name.Trim().TrimEnd('.');
+        return Clean(name);
+    }
+    static string TitleIdentity(string dir){return "title:"+BaseName(dir);}
+    static string Identity(string dir){string id=CampaignMetadata.Read(dir).Id;return id!=""?"id:"+Clean(id):TitleIdentity(dir);}
+    static bool Eq(string a,string b){return string.Equals(a,b,StringComparison.OrdinalIgnoreCase);}
+    static string Root(Settings settings){return settings.Product?Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"SC2Coop"):Path.Combine(settings.Workspace,"campaign");}
+    static string SaveFolder(Settings settings,string save){return Path.Combine(Root(settings),"saves",save);}
+    static bool HasProgress(Settings settings,string save){string d=SaveFolder(settings,save);return Directory.Exists(d)&&Directory.EnumerateFiles(d,"*.SC2Bank").Any();}
+    // Throws if the file is there but can't be read: guessing a save then could mix two campaigns'.
+    static List<Row> Table(Settings settings) {
+        string f=Path.Combine(Root(settings),"campaign-saves.txt");var rows=new List<Row>();if(!File.Exists(f))return rows;
+        foreach(var line in File.ReadAllLines(f)) {
+            var p=line.Split('\t');if(p.Length==3&&p[0]!="")rows.Add(new Row{Folder=p[0],Identity=p[1],Save=Clean(p[2])});
+        }
+        return rows;
+    }
+    static void Remember(Settings settings,List<Row> rows,string folder,string identity,string save) {
+        rows.RemoveAll(r=>Eq(r.Folder,folder)&&Eq(r.Identity,identity));rows.Add(new Row{Folder=folder,Identity=identity,Save=save});
+        string f=Path.Combine(Root(settings),"campaign-saves.txt");Directory.CreateDirectory(Path.GetDirectoryName(f));
+        File.WriteAllLines(f+".new",rows.Select(r=>string.Join("\t",r.Folder,r.Identity,r.Save)));
+        if(File.Exists(f))File.Replace(f+".new",f,null);else File.Move(f+".new",f);
+    }
+    // The save already settled for this campaign, or null: by folder and identity, by a coop.id in any folder, or by title from
+    // before the campaign in this folder had a coop.id. (A folder can hold different campaigns over time: CCM swaps Maps\Campaign.)
+    static string Settled(List<Row> rows,string folder,string identity) {
+        var row=rows.FirstOrDefault(r=>Eq(r.Folder,folder)&&Eq(r.Identity,identity));
+        if(row==null&&identity.StartsWith("id:")) {
+            row=rows.FirstOrDefault(r=>Eq(r.Identity,identity));
+            if(row==null)row=rows.FirstOrDefault(r=>Eq(r.Folder,folder)&&Eq(r.Identity,TitleIdentity(folder)));
+        }
+        return row==null?null:row.Save;
+    }
+    static string Find(Settings settings,string campaignDir){string f=CampaignLibrary.Full(campaignDir);return Settled(Table(settings),f,Identity(f));}
+    public static string Id(Settings settings,string campaignDir){return Find(settings,campaignDir)??BaseName(campaignDir);}
+    // Whether the list marks this campaign as having a co-op save: a settled one, or one from before saves were settled.
+    public static bool Started(Settings settings,string campaignDir) {
+        try {
+            string save=Find(settings,campaignDir);
+            if(save==null){save=BaseName(campaignDir);if(Table(settings).Any(r=>Eq(r.Save,save)))return false;}
+            return HasProgress(settings,save);
+        } catch{return false;}
+    }
+    // Settles the save before a campaign is hosted or reset; returns false if the player cancelled. known: the campaigns in the
+    // list. ask(save): is that save this campaign's? (null: cancel). An unsettled save is taken without asking only when nothing
+    // else can own it.
+    public static bool Resolve(Settings settings,string campaignDir,IEnumerable<string> known,Func<string,bool?> ask) {
+        string folder=CampaignLibrary.Full(campaignDir),identity=Identity(folder),name=BaseName(folder);var rows=Table(settings);
+        string save=Settled(rows,folder,identity);
+        if(save!=null){if(!rows.Any(r=>Eq(r.Folder,folder)&&Eq(r.Identity,identity)))Remember(settings,rows,folder,identity,save);return true;}
+        Func<string,bool> claimed=s=>rows.Any(r=>Eq(r.Save,s));
+        // Campaigns of this title that have saves. If their folders are gone or hold something else, and there is one save, the
+        // campaign was moved or updated. A drive that isn't plugged in doesn't count as gone.
+        var titled=rows.Where(r=>!Eq(r.Folder,folder)&&Eq(r.Identity,"title:"+name)).ToList();
+        bool live=titled.Any(r=>Directory.Exists(r.Folder)?Eq(TitleIdentity(r.Folder),"title:"+name):!Directory.Exists(Path.GetPathRoot(r.Folder)));
+        var candidates=titled.Select(r=>r.Save).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        bool others=(known??new string[0]).Any(k=>!CampaignLibrary.Same(k,folder)&&Directory.Exists(k)&&Eq(BaseName(k),name));
+        if(candidates.Count==1&&!live&&!others){Remember(settings,rows,folder,identity,candidates[0]);return true;}
+        // A save from before there was a table: by title, or by the folder's name (a mod that got its metadata.txt later).
+        if(!claimed(name)&&HasProgress(settings,name)) {
+            if(!others&&titled.Count==0){Remember(settings,rows,folder,identity,name);return true;}
+            candidates.Add(name);
+        }
+        string byFolder=Clean(CampaignLibrary.Container(folder));
+        if(!Eq(byFolder,name)&&!claimed(byFolder)&&HasProgress(settings,byFolder))candidates.Add(byFolder);
+        foreach(var s in candidates.Where(s=>HasProgress(settings,s))) {
+            bool? yes=ask(s);if(yes==null)return false;
+            if(yes==true){Remember(settings,rows,folder,identity,s);return true;}
+        }
+        // A save of its own, with a name nothing uses.
+        Func<string,bool> taken=s=>claimed(s)||HasProgress(settings,s);
+        string fresh=name;
+        if(taken(fresh)&&!Eq(byFolder,name))fresh=name+" ("+byFolder+")";
+        if(fresh!=Clean(fresh))fresh=name;
+        for(int i=2;taken(fresh);i++)fresh=name.Substring(0,Math.Min(name.Length,74)).TrimEnd('.',' ')+" ("+i+")";
+        Remember(settings,rows,folder,identity,fresh);return true;
     }
     // The host's co-op save of a campaign (CampaignRun.LoadSave): per Windows user, test runs in the workspace.
-    public static string Dir(Settings settings,string campaignDir) {
-        return Path.Combine(settings.Product?Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"SC2Coop"):Path.Combine(settings.Workspace,"campaign"),"saves",Id(campaignDir));
-    }
-    // The guest's own save of a campaign played with separate upgrades (SeparateUpgrades): one per host's co-op save (its id).
+    public static string Dir(Settings settings,string campaignDir){return SaveFolder(settings,Id(settings,campaignDir));}
+    // The guest's own save of a campaign played with separate upgrades (SeparateUpgrades): one per host's co-op save (its id),
+    // found by that id even if the campaign was renamed since.
     public static string GuestDir(Settings settings,string campaignDir,string id) {
-        return Path.Combine(Path.GetDirectoryName(Path.GetDirectoryName(Dir(settings,campaignDir))),"saves-guest",Id(campaignDir),id);
+        string root=Path.Combine(Root(settings),"saves-guest"),dir=Path.Combine(root,BaseName(campaignDir),id);
+        if(!Directory.Exists(dir)&&Directory.Exists(root))foreach(var d in Directory.GetDirectories(root))if(Directory.Exists(Path.Combine(d,id)))return Path.Combine(d,id);
+        return dir;
     }
     // A host's co-op save has an id; starting over gives a new one, so the guest's purchases start over with it.
     public static string SaveId(Settings settings,string campaignDir) {
@@ -193,7 +295,7 @@ static class CampaignSaves {
     public static string Reset(Settings settings,string campaignDir) {
         string dir=Dir(settings,campaignDir),backup=null;
         if(Directory.Exists(dir)&&Directory.EnumerateFileSystemEntries(dir).Any()) {
-            backup=Path.Combine(Path.GetDirectoryName(Path.GetDirectoryName(dir)),"saves-reset",Id(campaignDir)+" "+DateTime.Now.ToString("yyyy-MM-dd HHmmss"));
+            backup=Path.Combine(Path.GetDirectoryName(Path.GetDirectoryName(dir)),"saves-reset",Id(settings,campaignDir)+" "+DateTime.Now.ToString("yyyy-MM-dd HHmmss"));
             Directory.CreateDirectory(Path.GetDirectoryName(backup));Directory.Move(dir,backup);
         }
         Directory.CreateDirectory(dir);
@@ -213,14 +315,10 @@ static class CampaignExpansions {
     // Empty for Wings of Liberty (free) and campaigns of unknown kind.
     public static List<string> Required(string campaignDir) {
         try {
-            string meta=Path.Combine(campaignDir,"metadata.txt");
-            if(File.Exists(meta))foreach(var line in File.ReadAllLines(meta)) {
-                var m=Regex.Match(line,@"^\s*campaign\s*=\s*(\S+)",RegexOptions.IgnoreCase);if(!m.Success)continue;
-                string c=m.Groups[1].Value.ToLowerInvariant();
-                if(c=="hots"||c.StartsWith("swarm")||c.StartsWith("heart"))return new List<string>{Swarm};
-                if(c=="lotv"||c.StartsWith("void")||c.StartsWith("legacy"))return new List<string>{Void};
-                if(c=="wol"||c.StartsWith("liberty")||c.StartsWith("wings"))return new List<string>();
-            }
+            string kind=CampaignMetadata.Read(campaignDir).Kind;
+            if(kind=="HotS")return new List<string>{Swarm};
+            if(kind=="LotV")return new List<string>{Void};
+            if(kind=="WoL")return new List<string>();
         } catch { }
         var maps=new Dictionary<string,int>(StringComparer.OrdinalIgnoreCase){{"Liberty",0},{"Swarm",0},{"Void",0}};
         foreach(var p in Directory.GetFiles(campaignDir,"*.SC2Map",SearchOption.AllDirectories)) {
@@ -234,7 +332,7 @@ static class CampaignExpansions {
     // Confirmations, per Windows user: one line per campaign, "<campaign save id>|<expansion>|<expansion>".
     static string ConfirmationsFile{get{return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"SC2Coop","owned-expansions.txt");}}
     public static bool Confirmed(string campaignDir,IEnumerable<string> expansions) {
-        string id=CampaignSaves.Id(campaignDir);
+        string id=CampaignSaves.BaseName(campaignDir);
         try {
             if(!File.Exists(ConfirmationsFile))return false;
             foreach(var line in File.ReadAllLines(ConfirmationsFile)){var parts=line.Split('|');if(parts[0]==id&&expansions.All(parts.Skip(1).Contains))return true;}
@@ -242,7 +340,7 @@ static class CampaignExpansions {
         return false;
     }
     public static void Confirm(string campaignDir,IEnumerable<string> expansions) {
-        string id=CampaignSaves.Id(campaignDir);
+        string id=CampaignSaves.BaseName(campaignDir);
         try {
             var lines=File.Exists(ConfirmationsFile)?File.ReadAllLines(ConfirmationsFile).Where(l=>l.Split('|')[0]!=id).ToList():new List<string>();
             lines.Add(id+"|"+string.Join("|",expansions));
@@ -314,18 +412,24 @@ static class CampaignMaps {
         CollectMissing(install,documentInfo,missing,seen);
         if(missing.Count>0)throw new Exception(what+" needs "+(missing.Count==1?"this mod":"these mods")+" in "+Path.Combine(install,"Mods")+": "+string.Join(", ",missing)+". Copy them there (same files as your buddy's) and try again.");
     }
-    static void CollectMissing(string install,byte[] documentInfo,List<string> missing,HashSet<string> seen) {
+    // Names of the mods a document needs that aren't in this install. cache: DocumentInfo per mod path, for many documents in a row.
+    public static List<string> MissingMods(string install,byte[] documentInfo,Dictionary<string,byte[]> cache) {
+        var missing=new List<string>();CollectMissing(install,documentInfo,missing,new HashSet<string>(StringComparer.OrdinalIgnoreCase),cache);return missing;
+    }
+    static void CollectMissing(string install,byte[] documentInfo,List<string> missing,HashSet<string> seen,Dictionary<string,byte[]> cache=null) {
         foreach(Match m in Regex.Matches(Encoding.UTF8.GetString(documentInfo),@"<Value>([^<]*file:[^<]*)</Value>")) {
             string v=m.Groups[1].Value;if(Regex.IsMatch(v,@"^bnet:[^,]*/999,"))continue;
             string rel=v.Substring(v.IndexOf("file:")+5).Replace('/','\\');if(!rel.StartsWith("Mods\\",StringComparison.OrdinalIgnoreCase))continue;
             if(!seen.Add(rel))continue;string path=Path.Combine(install,rel);
             byte[] inner=null;
+            if(cache!=null&&cache.TryGetValue(path,out inner)){if(inner!=null)CollectMissing(install,inner,missing,seen,cache);continue;}
             try {
                 if(Directory.Exists(path)){string f=Path.Combine(path,"DocumentInfo");if(File.Exists(f))inner=File.ReadAllBytes(f);}
                 else if(File.Exists(path))inner=MapArchive.ReadFile(path,"DocumentInfo");
                 else{missing.Add(rel.Substring(5));continue;}
             } catch {continue;}
-            if(inner!=null)CollectMissing(install,inner,missing,seen);
+            if(cache!=null)cache[path]=inner;
+            if(inner!=null)CollectMissing(install,inner,missing,seen,cache);
         }
     }
 

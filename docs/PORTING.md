@@ -9,6 +9,19 @@ SC2Coop-console.exe campaign-check "<campaign folder>" report.md
 
 It lists, per map, every script call aimed at player 1 that the launcher does **not** already handle.
 
+## metadata.txt
+
+The launcher's campaign list shows `title`, `version`, `author`, `desc` and `campaign` (WoL, HotS, LotV, NCO) from the
+Custom Campaign Manager's `metadata.txt`, next to the maps. One optional field is SC2Coop's own:
+
+```
+coop.id=my-campaign
+```
+
+A name that never changes: co-op saves follow it, so you can rename the campaign or its folder between versions. Two
+campaigns must not have the same one. CCM ignores fields it doesn't know (checked in the 2025-09 build), but a line that is
+just `title` or `desc`, without `=`, breaks it. Keep one `metadata.txt` per campaign.
+
 ## How co-op works (one paragraph)
 
 The host is player 1 as usual. The buddy joins as an extra player (a free slot, e.g. 6-14) that shares control, vision and

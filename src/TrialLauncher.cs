@@ -663,6 +663,13 @@ class Program {
                 Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(outFile)));File.WriteAllText(outFile,report);
                 Console.WriteLine("Report: "+Path.GetFullPath(outFile)+" ("+open+" items beyond what the launcher handles)");return 0;
             }
+            // campaign-list <config> [folder...]: the campaigns the launcher lists (Custom Campaign Manager's and these folders').
+            if(args.Length>1&&args[0]=="campaign-list") {
+                var st=Load(Path.GetFullPath(args[1]));var roots=args.Skip(2).Select(CampaignLibrary.Normalize).ToList();string ccm=CampaignLibrary.Ccm(st.Install);if(ccm!=null)roots.Insert(0,ccm);
+                var clock=System.Diagnostics.Stopwatch.StartNew();
+                foreach(var c in CampaignLibrary.Scan(st.Install,roots,null))Console.WriteLine(c.Kind+"	"+c+"	"+c.Meta.Version+"	"+c.Dir+"	"+c.Maps+" maps	"+(c.Playable?c.Missing.Count>0?"missing "+string.Join(", ",c.Missing):"ready":c.Problem));
+                Console.WriteLine("("+clock.ElapsedMilliseconds+" ms)");return 0;
+            }
             // campaign-colors <config> <campaign folder>: the campaign's team colors (index, name, RGB).
             if(args.Length>0&&args[0]=="campaign-colors") {
                 var st=Load(Path.GetFullPath(args[1]));

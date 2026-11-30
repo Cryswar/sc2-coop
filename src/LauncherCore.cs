@@ -52,6 +52,31 @@ class LauncherController {
         Program.UiLog=OnLog;
     }
 
+    // Asks whether the co-op save (its name) belongs to the campaign (its folder); null = cancel. Called on the window's thread.
+    public Func<string,string,bool?> ConfirmSave;
+    // The playable campaigns in the list (the window keeps it current); the others can't have saves.
+    public List<string> KnownCampaigns=new List<string>();
+    public bool ResolveSave(Settings settings,string dir) {
+        var ask=ConfirmSave;return CampaignSaves.Resolve(settings,dir,KnownCampaigns,s=>ask==null?null:ask(dir,s));
+    }
+    // Where campaigns are looked for: Custom Campaign Manager's library (if found), then the folders the player added.
+    public List<string> CampaignRoots(out string install) {
+        install=null;try{install=Program.Load(Config).Install;}catch{}
+        if(install==null)install=GuessInstall();
+        var roots=new List<string>();string ccm=CampaignLibrary.Ccm(install);if(ccm!=null)roots.Add(ccm);
+        foreach(var a in CampaignLibrary.Added())if(!roots.Any(r=>CampaignLibrary.Same(r,a)))roots.Add(a);
+        return roots;
+    }
+    public Task<List<CampaignEntry>> FindCampaigns() {
+        string last=CampaignDir;
+        return Task.Run(()=>{
+            string install;var roots=CampaignRoots(out install);var list=CampaignLibrary.Scan(install,roots,last);
+            Settings st=null;try{st=Program.Load(Config);}catch{}
+            if(st!=null)foreach(var e in list)e.HasSave=CampaignSaves.Started(st,e.Dir);
+            return list;
+        });
+    }
+
     public void LoadChoices() {
         try {
             string f=File.Exists(CampaignFolderFile)?CampaignFolderFile:File.Exists(UserFile("campaign-folder.txt"))?UserFile("campaign-folder.txt"):null;
@@ -198,17 +223,19 @@ class LauncherController {
             var settings=Program.Load(Config);string m=ModeId;
             string address=m=="join"?Address.Trim():m=="steam-join"?friendTarget:"127.0.0.1";
             string dir=Campaign?CampaignDir.Trim():null;
-            if(Campaign&&!Directory.Exists(dir))throw new Exception("Choose the campaign folder (Browse)");
+            if(Campaign&&(string.IsNullOrEmpty(dir)||!Directory.Exists(dir)))throw new Exception("Choose a campaign (Folders… adds where yours are)");
             if(Campaign) {
                 // A campaign that uses a paid expansion: the player confirms owning it, once per campaign (CampaignExpansions).
                 var need=await Task.Run(()=>CampaignExpansions.Required(dir));
                 if(need.Count>0&&!CampaignExpansions.Confirmed(dir,need)) {
                     var ask=ConfirmOwnership;
-                    if(ask==null||!ask(CampaignSaves.Id(dir),need))throw new Exception("Not started: "+CampaignSaves.Id(dir)+" needs "+string.Join(" and ",need)+" on your Battle.net account");
+                    if(ask==null||!ask(CampaignSaves.BaseName(dir),need))throw new Exception("Not started: "+CampaignSaves.BaseName(dir)+" needs "+string.Join(" and ",need)+" on your Battle.net account");
                     CampaignExpansions.Confirm(dir,need);
-                    Program.Log("Confirmed owning "+string.Join(" and ",need)+" for "+CampaignSaves.Id(dir)+".");
+                    Program.Log("Confirmed owning "+string.Join(" and ",need)+" for "+CampaignSaves.BaseName(dir)+".");
                 }
             }
+            // The host's progress counts, so the host settles which save it is.
+            if(Campaign&&m!="join"&&m!="steam-join"&&!ResolveSave(settings,dir)){Program.Log("Not started.");return;}
             SaveChoices(dir);
             SetRunning(true);Status("Starting…",LaunchTone.Busy);Latency(null);
             if(Campaign) {

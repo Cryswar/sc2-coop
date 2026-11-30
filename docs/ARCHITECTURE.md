@@ -37,12 +37,23 @@ from that PC's files, and both builds must come out byte-identical.
 - **Each launcher drives its own SC2** through the API: create/join the game, raw actions for the click bridge,
   status polling. The host's launcher also owns the campaign state.
 
+## The campaign list (`CampaignLibrary.cs`)
+
+The launcher scans Custom Campaign Manager's library (`Maps\CustomCampaigns` of the prepared install, else of the one in
+CCM's `%APPDATA%\SC2CCM\SC2CCM.txt`) and the folders in `%LOCALAPPDATA%\SC2Coop\campaign-folders.txt`, plus the campaign
+played last. A campaign is a folder with a hub map, with maps and a `metadata.txt`, or with at least five maps named like
+Blizzard's missions. It is playable if it has `TStory01` or `ZStoryChar`; missing mods only warn (`MissingMods`). Campaigns
+are played where they are: CCM puts mods into `Mods` when it loads, and its Set button only copies maps. The list is
+re-read when the window gets the focus back. `campaign-list <config> [folder...]` prints it.
+
 ## A campaign session, step by step (`CampaignRun` in `Campaign.cs`)
 
 1. **Connect** (Steam lobby or TCP), compare setups, exchange profiles. The host's choices win for anything shared.
 2. **Load the co-op save:** the host swaps this campaign's banks from `%LOCALAPPDATA%\SC2Coop\saves\<campaign>` into
    the game's bank folder, then sends them to the guest. Campaigns use the same bank names, so each one needs its own
-   save. Per-player banks (listed for player 1 and another player, e.g. WoL+'s `cryswolcoop`) are left out: each
+   save. Which save is a campaign's is settled before hosting or Reset (`CampaignSaves.Resolve`) and remembered in
+   `campaign-saves.txt` by folder and identity (the mod's `coop.id`, else its title): an update or a moved folder keeps
+   its save, and the host is asked when two campaigns could own one. Per-player banks (listed for player 1 and another player, e.g. WoL+'s `cryswolcoop`) are left out: each
    player keeps their own.
 3. **Hubs:** each launcher builds its hub map (`BuildKitHub`) and starts it as a solo API game. The hub script records
    a mission pick in a small `CoopHub` bank. The launcher polls that bank:

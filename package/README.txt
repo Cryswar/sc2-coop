@@ -23,6 +23,17 @@ Setup (both players, once)
 2. Run SC2Coop.exe. It finds your StarCraft II folder by itself (where the game last ran, or the usual install folders) and prepares in a few seconds; after an update it prepares again by itself. Your StarCraft II folder is only read, never changed. If it can't find the folder, click "Prepare…" and select it (usually
    C:\Program Files (x86)\StarCraft II).
 
+Picking a campaign
+------------------
+- Campaigns installed with the SC2 Custom Campaign Manager are in the launcher's list by themselves. You don't need to
+  press "Set" there: the launcher plays them from where Custom Campaign Manager keeps them (Maps\CustomCampaigns).
+- Campaigns somewhere else: "Folders…", "Add a folder…", and select the folder they are in (sub-folders are searched),
+  a single campaign's folder, or your StarCraft II folder. "Look again" refreshes the list.
+- Under the list you see what the campaign says about itself and whether it can be played. Campaigns that don't work in
+  co-op yet are grayed out, with the reason. "Missing mods" means files aren't in StarCraft II\Mods yet: open Custom
+  Campaign Manager once, or copy them there.
+- Both players pick the same campaign (for now).
+
 Playing
 -------
 Host:
@@ -62,8 +73,8 @@ Two kinds of campaigns work: ones built on WoL@Kit, and ones that keep Blizzard'
 Both players need the same campaign files: the campaign folder (TStory01.SC2Map plus the mission maps) and the relevant mods in StarCraft II's own Mods folder (e.g. C:\Program Files (x86)\StarCraft II\Mods), not just next to the campaign folder. Right after you connect, the launchers compare SC2Coop.exe, the campaign maps and every mod they use; if anything differs, both logs list exactly what (e.g. "<mod>.sc2mod is a different version on each PC") and nothing starts. The first check reads all the campaign files (a few seconds); later ones only re-read changed files. Some notes;
 
 - In the current archon-only setup, The campaign progress is the host's (StarCraft II's campaign banks in Documents\StarCraft II\Banks). The buddy's banks of the same names are replaced by the host's; the buddy's originals are backed up first to local\campaign\bank-backup-<date> next to SC2Coop.exe.
-- Each campaign has its own co-op save: the host's launcher keeps every campaign's banks in %LOCALAPPDATA%\SC2Coop\saves\<campaign name> and swaps the right ones in when you start, so playing a second campaign   doesn't overwrite the first one's progress (many campaigns use the same bank names). 
-- To start a campaign over: "Reset…" next to the campaign folder (on the PC that hosts). The next session starts from the first mission; the old progress is moved to %LOCALAPPDATA%\SC2Coop\saves-reset, not deleted.
+- Each campaign has its own co-op save: the host's launcher keeps every campaign's banks in %LOCALAPPDATA%\SC2Coop\saves\<campaign name> and swaps the right ones in when you start, so playing a second campaign   doesn't overwrite the first one's progress (many campaigns use the same bank names). If you move or update a campaign it keeps its save; when the launcher can't tell (two campaigns with the same title, for example) it asks the host which save to use.
+- To start a campaign over: "Reset…" next to the campaign (on the PC that hosts). The next session starts from the first mission; the old progress is moved to %LOCALAPPDATA%\SC2Coop\saves-reset, not deleted.
 - Upgrades, research and mercenaries are bought in the host's hub: they count for both of you (one shared army). The  buddy can open those consoles to look, but not buy (vanilla-based campaigns block the purchase; in WoL@Kit campaigns changes made there are not kept). Either of you can pick the mission; the host's hub saves its state first, so the host's purchases are kept.
 - When either of you starts a mission, the other hub starts the same one, so its briefing and loading transition play for both of you.
 - Hub chat: what you type in your hub shows up in your buddy's hub as "Name: text", the
