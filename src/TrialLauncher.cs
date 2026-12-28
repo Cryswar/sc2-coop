@@ -91,7 +91,7 @@ class GameClient : IDisposable {
         CleanTemp(Path.Combine(root,"temp","StarCraft II","CoopTrial"),log);
         // Tiny offline settings file lives only inside this disposable profile.
         Directory.CreateDirectory(Path.Combine(root,"Documents/StarCraft II"));
-        if(!settings.Product)File.WriteAllText(Path.Combine(root,"Documents/StarCraft II/Variables.txt"),"displayMode=0\nwidth=1280\nheight=720\nGraphicsOptionOverallQuality=0\nselectuncontrolable=true\n");
+        if(!settings.Product)File.WriteAllText(Path.Combine(root,"Documents/StarCraft II/Variables.txt"),"displayMode=0\nwidth=1280\nheight=720\nGraphicsOptionOverallQuality=0\nselectuncontrolable=true\n"+(Environment.GetEnvironmentVariable("SC2_COOP_TEST_VARIABLES")??"").Replace(";","\n")+"\n"); // test hook: extra settings, "music=false;..."
         var listener=new System.Net.Sockets.TcpListener(IPAddress.Loopback,0);listener.Start();ApiPort=((IPEndPoint)listener.LocalEndpoint).Port;listener.Stop();
         var info=new ProcessStartInfo(Program.GameExe(settings.Install));
         info.WorkingDirectory=Path.Combine(settings.Install,"Support64");info.UseShellExecute=false;
@@ -351,6 +351,7 @@ class Session {
                 c.Joined=true;Program.Log("Joined player "+joined.N(1));
             })).ToArray();
             Task.WaitAll(tasks);
+            if(settings.Bridge&&!hosting&&mode!="solo")PingPanelArt.Load(settings.Install,Program.Log);
             if(settings.Bridge&&!hosting&&mode!="solo")bridge=new ClickBridge(Clients[guest?0:1],Program.Calibration(settings),Program.Log,
                 settings.Product?Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),"StarCraft II","Banks"):Clients[guest?0:1].Root);
             Report("ready");
@@ -428,6 +429,26 @@ class Session {
                     }
                 } catch(Exception e){Program.Log("Test delay: "+e.Message);}
             });
+            // SC2_COOP_TEST_STEPS (guest window, no mouse): steps 1.5 s apart from 35 s on: "rect:ax,ay,bx,by" box select and
+            // "click:x,y" world left click at feature-layer points, "key:P" a key, "wait:<ms>", "units" logs where player 2's units are, "all:x,y" selects all of the type there, "mine:<owner>" that owner's units, "spawn:type,x,y,owner" makes a unit (debug), "resources" gives player 2 5000 of each (debug).
+            string testSteps=Environment.GetEnvironmentVariable("SC2_COOP_TEST_STEPS");
+            if(bridge!=null&&!string.IsNullOrEmpty(testSteps))Task.Run(()=>{
+                if(Stop.WaitOne(35000))return;
+                try {
+                    foreach(var step in testSteps.Split(';')) {
+                        string k=step.Split(':')[0],v=step.Contains(":")?step.Substring(step.IndexOf(':')+1):"";int pause=1500;Program.Log("Test step: "+step);
+                        if(k=="key"){int vk=v=="Esc"?0x1B:v=="Tab"?0x09:v[0];bridge.TestNativeKey(vk);bridge.TestKey(vk,true);bridge.TestKey(vk,false);}
+                        else if(k=="wait")pause=int.Parse(v);
+                        else if(k=="rect"||k=="click"){var n=v.Split(',').Select(int.Parse).ToArray();if(k=="rect")bridge.TestRect(n[0],n[1],n[2],n[3]);else bridge.TestWorldLeftClick(n[0],n[1]);}
+                        else if(k=="spawn"){var n=v.Split(',');Clients[0].Request(20,Wire.Msg(1,Wire.Msg(3,Wire.Num(1,ulong.Parse(n[0])),Wire.Num(2,ulong.Parse(n[3])),Wire.Msg(3,Wire.Float(1,float.Parse(n[1])),Wire.Float(2,float.Parse(n[2]))),Wire.Num(4,1))),20);}
+                        else if(k=="resources")Clients[1].Request(20,Wire.Msg(1,Wire.Num(2,5)),20);
+                        else if(k=="all"){var n=v.Split(',').Select(int.Parse).ToArray();bridge.TestSelect(n[0],n[1],3);}
+                        else if(k=="mine")Program.Log("Test units of "+v+" (type@x,y+orders): "+string.Join(" ",RawUnits(Clients[0]).Where(u=>u.N(5)==ulong.Parse(v)).Select(u=>u.N(4)+"@"+F(u.M(6),1).ToString("0.0")+","+F(u.M(6),2).ToString("0.0")+(u.Fields.ContainsKey(22)?"+"+u.M(22).N(1):""))));
+                        else if(k=="units")Program.Log("Test units (player 2's, type@x,y): "+string.Join(" ",RawUnits(Clients[0]).Where(u=>u.N(2)==2).Select(u=>u.N(4)+"@"+F(u.M(6),1).ToString("0.0")+","+F(u.M(6),2).ToString("0.0"))));
+                        if(Stop.WaitOne(pause))return;
+                    }
+                } catch(Exception e){Program.Log("Test steps: "+e.Message);}
+            });
             string testBridge=Environment.GetEnvironmentVariable("SC2_COOP_TEST_BRIDGE");
             if(bridge!=null&&!string.IsNullOrEmpty(testBridge))Task.Run(()=>{
                 // SC2_COOP_TEST_BRIDGE_REPEAT=n repeats every 20 s (stall tests).
@@ -461,6 +482,11 @@ class Session {
             });
             // SC2_COOP_TEST_PINGAT="x,y,option;...[;@s]": from s seconds (default 45), every 6 s, the guest pings at client point x,y as an
             // Alt+click would (option -1) or through its ping panel (option 0-3, panel shown for 2 s first), without the mouse.
+            string testPingDrag=Environment.GetEnvironmentVariable("SC2_COOP_TEST_PINGDRAG"); // see ClickBridge.TestPingDrag; from 40 s on
+            if(bridge!=null&&!string.IsNullOrEmpty(testPingDrag))Task.Run(()=>{
+                if(Stop.WaitOne(40000))return;
+                foreach(var it in testPingDrag.Split(';')){var n=it.Split(',').Select(int.Parse).ToArray();bridge.TestPingDrag(n[0],n[1],n[2],n[3],n[4],n.Length>5?n[5]:0);}
+            });
             string testPingAt=Environment.GetEnvironmentVariable("SC2_COOP_TEST_PINGAT");
             if(bridge!=null&&!string.IsNullOrEmpty(testPingAt))Task.Run(()=>{
                 var items=testPingAt.Split(';');var at=items.FirstOrDefault(x=>x.StartsWith("@"));

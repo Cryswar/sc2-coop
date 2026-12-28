@@ -45,6 +45,19 @@ class TrialPreparation {
         File.Copy(Path.Combine(Program.Base,"sc2win.dll"),Path.Combine(Path.GetDirectoryName(copyExe),"sc2win.dll"),false);
         BuildMap(destination);
     }
+    // Files of the game's storage by name; null for one that isn't there. Reads only.
+    public static Dictionary<string,byte[]> ReadFiles(string install,string[] names) {
+        var files=new Dictionary<string,byte[]>();IntPtr storage;
+        if(!CascOpenStorage(install,2,out storage))throw new Exception("the game's data can't be opened: "+GetCascError());
+        try {
+            foreach(string name in names) {
+                files[name]=null;IntPtr file;if(!CascOpenFile(storage,name,2,0,out file))continue;
+                try {ulong size;uint actual;if(!CascGetFileSize64(file,out size)||size>16*1024*1024)continue;var data=new byte[(int)size];if(CascReadFile(file,data,(uint)size,out actual)&&actual==size)files[name]=data;}
+                finally {CascCloseFile(file);}
+            }
+        } finally {CascCloseStorage(storage);}
+        return files;
+    }
     static SortedDictionary<string,byte[]> Extract(string install) {
         const string prefix="campaigns\\liberty.sc2campaign\\base.sc2maps\\maps\\campaign\\traynor02.sc2map\\";
         var files=new SortedDictionary<string,byte[]>(StringComparer.Ordinal);IntPtr storage;

@@ -56,7 +56,8 @@ re-read when the window gets the focus back. `campaign-list <config> [folder...]
    its save, and the host is asked when two campaigns could own one. Per-player banks (listed for player 1 and another player, e.g. WoL+'s `cryswolcoop`) are left out: each
    player keeps their own.
 3. **Hubs:** each launcher builds its hub map (`BuildKitHub`) and starts it as a solo API game. The hub script records
-   a mission pick in a small `CoopHub` bank. The launcher polls that bank:
+   a mission pick in a small `CoopHub` bank (`CoopHubGuest` for the second window of a one-PC session, which shares the
+   bank folder). The launcher polls that bank:
    - as soon as a pick appears, the other hub gets `-cooplaunch <mission>` so its briefing plays too;
    - the buddy's hub has view-only shops;
    - the host's hub saves its state 10 s after opening, and when it closes without a launch.
@@ -119,10 +120,13 @@ feature-layer actions:
 - **Clicks:** select, box select, smart click, attack-move, abilities, build placement.
 - **Coordinates:** a calibrated homography, adjusted for zoom.
 - **Targeted commands:** a probe order that the map swaps for the real ability (see `campaign_targeting.galaxy`).
+  Structures can't take the probe: the bridge looks their ability up in the running game's data and sends it itself.
 - **Arrow keys:** reserved as hotkeys while the window is in front, so the bridge can scroll the camera immediately.
   The position comes from the map's camera report.
 - **Overlays:** the drag box, click markers and the ping panel are the launcher's own windows, transparent to clicks.
   They are skipped when the game runs in exclusive fullscreen.
+  The ping panel copies the game's own, with pictures and font read from the player's install at run time, and opens the
+  same way (Alt + left button held; the release pings).
 
 ## Files
 
@@ -134,6 +138,7 @@ feature-layer actions:
 | `src/SeparateArmies.cs` | Separate-army script rewrites. |
 | `src/SeparateUpgrades.cs` | Each player's own credits and upgrades: bank merge, the guest's tech in missions. |
 | `src/ClickBridge.cs` | Guest input bridge and its overlays. |
+| `src/PingPanel.cs` | The guest's ping panel: layout, hit areas and drawing. |
 | `src/Tunnel.cs`, `src/Steam.cs`, `src/Upnp.cs` | Transport. |
 | `src/Curtain.cs` | Loading curtain between games; exclusive-fullscreen detection. |
 | `src/TeamColors.cs` | The campaign's team color table (base colors plus mod changes). |

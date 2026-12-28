@@ -167,7 +167,7 @@ class ClickBridge : IDisposable {
     readonly ManualResetEvent stopping=new ManualResetEvent(false);
     bool leftDown;POINT downAt;POINT lastMove;IntPtr downWindow;int lastClickTick;POINT lastClick;
     // Targeting state from the guest's bank, plus the last guest input that may have started targeting.
-    volatile bool targetOn;volatile int targetSeq=-1;volatile string targetAbil="";
+    volatile bool targetOn;volatile int targetSeq=-1;volatile string targetAbil="";volatile int targetCmd;
     volatile int lastUiInputTick=int.MinValue,seqAtUiInput=-1;
     // After the bridge itself ended targeting (probe + Esc), a late "on" report is stale until the "off" report arrives.
     volatile bool ignoreTargetOn;
@@ -275,7 +275,6 @@ class ClickBridge : IDisposable {
         if(vk>=0x25&&vk<=0x28)return ArrowKey(vk-0x25,down,injected);
         if(!down) {
             keyHeld[vk]=false;
-            if(vk==0x12||vk==0xA4||vk==0xA5){altArmed=false;HidePingPanel();}
             // Shift-queued targeting stays on while shift is held; releasing it ends that chain.
             if((vk==0x10||vk==0xA0||vk==0xA1)&&shiftChain)ClearPrediction();
             return false;
@@ -284,13 +283,8 @@ class ClickBridge : IDisposable {
         // The bridge's own Esc (SendInput) is injected; auto-repeat is not a new press.
         if(injected||repeat)return false;
         if(vk==0x0D){chatOpen=!chatOpen;ClearPrediction();return false;} // Enter opens and sends the chat line
-        if(vk==0x1B){chatOpen=false;pingMode=false;ClearPrediction();return false;}
+        if(vk==0x1B){chatOpen=false;pingMode=false;EndPingGesture();ClearPrediction();return false;}
         if(chatOpen)return false;
-        // Holding Alt over the world opens the ping panel (see PingPanel below); a quick Alt+click stays a plain ping.
-        if((vk==0x12||vk==0xA4||vk==0xA5)&&pingPanel!=IntPtr.Zero) {
-            IntPtr aw;POINT ap;int aww,awh;
-            if(WorldPoint(lastMove,out aw,out ap,out aww,out awh)){altArmed=true;SetTimer(pingPanel,new IntPtr(2),PanelDelayMs,IntPtr.Zero);}
-        }
         if((vk>=0x10&&vk<=0x12)||(vk>=0xA0&&vk<=0xA5)||vk==0x5B||vk==0x5C)return false; // modifiers
         int now=Environment.TickCount;
         // Camera keys move the guest camera natively (Backspace: bases, Space: last alert, F5-F8: saved views, a double-tapped
@@ -376,7 +370,7 @@ class ClickBridge : IDisposable {
         bool shift=GetAsyncKeyState(0x10)<0,ctrl=GetAsyncKeyState(0x11)<0;
         if(message==WM_MOUSEMOVE) {
             lastMove=info.pt;if(leftDown)UpdateDragBox(info.pt);
-            if(panelShown){int hit=PanelHit(info.pt);if(hit!=panelHover){panelHover=hit;Redraw(pingPanel);}}
+            if(pingDown&&!testGesture)PingDrag(info.pt);
             // Edge scrolling moves the guest camera natively (if it works for the guest at all).
             if(Environment.TickCount-lastEdgeCheck>50) {
                 lastEdgeCheck=Environment.TickCount;
@@ -391,6 +385,7 @@ class ClickBridge : IDisposable {
             return;
         }
         if(message==WM_RBUTTONDOWN) {
+            if(pingDown){EndPingGesture();return;}
             pingMode=false; // a right-click cancels SC2's ping mode
             // Sent on press, like the native client (on release, the time the button was held was added to every move).
             // Press position; if that is off the world area, the last move position (odd hook positions were seen before).
@@ -409,16 +404,7 @@ class ClickBridge : IDisposable {
             return;
         }
         if(message==WM_LBUTTONDOWN) {
-            leftDown=false;altArmed=false;
-            if(panelShown) {
-                // A panel button: that ping type where the panel opened. Anywhere else: the panel closes and the click goes on.
-                int hit=PanelHit(info.pt);IntPtr ph=panelHwnd;POINT origin=panelOrigin;HidePingPanel();
-                if(hit>=0) {
-                    RECT pr;GetClientRect(ph,out pr);int px,py;
-                    if(MapZoomed(origin.X,origin.Y,pr.Right,pr.Bottom,out px,out py))Ping(ph,px,py,pr.Right,pr.Bottom,origin,false,"panel "+PanelNames[hit]+" at client "+origin.X+","+origin.Y,hit);
-                    swallowNow=true;swallowUp=true;return;
-                }
-            }
+            leftDown=false;EndPingGesture();
             if(!ClientPoint(info.pt,out hwnd,out p,out w,out h))return;
             if(InCommandCard(p,w,h)) {
                 // A button may start targeting; its cell (5 x 3 grid) plus the previous input is the pair to learn.
@@ -432,12 +418,12 @@ class ClickBridge : IDisposable {
                 // with Alt, it pings natively (no camera move).
                 minimapDown=!pingMode&&GetAsyncKeyState(0x12)>=0;pingMode=false;if(minimapDown)CameraDirty();if(!shift)ClearPrediction();return;
             }
-            // Alt + left click in the world (or any world click in ping mode) is a ping; the guest's own is dropped like its other
-            // world clicks. The press and its release are swallowed and a minimap click is posted instead.
-            bool modePing=pingMode&&Environment.TickCount-pingModeTick<PingModeMs;
-            if((GetAsyncKeyState(0x12)<0||modePing)&&InWorld(p,w,h)) {
-                pingMode=false;int px,py;
-                if(MapZoomed(p.X,p.Y,w,h,out px,out py)&&Ping(hwnd,px,py,w,h,p,false,"from client "+p.X+","+p.Y+(modePing?" (ping mode)":""),-1)){swallowNow=true;swallowUp=true;}
+            // Alt + left button in the world (or any world click in ping mode) is a ping, sent on release (see the ping panel
+            // below); the guest's own click is dropped like its other world clicks.
+            bool alt=GetAsyncKeyState(0x12)<0,modePing=pingMode&&Environment.TickCount-pingModeTick<PingModeMs;
+            if((alt||modePing)&&InWorld(p,w,h)) {
+                pingMode=false;pingDown=true;pingAlt=alt;panelHwnd=hwnd;panelOrigin=p;panelStart=info.pt;swallowNow=true;swallowUp=true;
+                if(pingPanel!=IntPtr.Zero)SetTimer(pingPanel,new IntPtr(2),PanelDelayMs,IntPtr.Zero);
                 return;
             }
             if(InWorld(p,w,h)&&TargetingKnown()) {
@@ -447,6 +433,7 @@ class ClickBridge : IDisposable {
             }
             leftDown=InWorld(p,w,h);downAt=p;downWindow=hwnd;return;
         }
+        if(message==WM_LBUTTONUP&&pingDown&&!testGesture){swallowUp=false;swallowNow=true;PingRelease(info.pt);return;}
         if(message==WM_LBUTTONUP&&swallowUp){swallowUp=false;swallowNow=true;return;}
         if(message==WM_LBUTTONUP&&minimapDown){minimapDown=false;CameraDirty();}
         if(message==WM_LBUTTONUP)HideDragBox();
@@ -489,19 +476,21 @@ class ClickBridge : IDisposable {
         // The feature layer is a top-down square of FeatureWidth world units centred on the camera target.
         double wx=cx+(fx/(double)cal.Resolution-0.5)*cal.FeatureWidth,wy=cy-(fy/(double)cal.Resolution-0.5)*cal.FeatureWidth;
         string key=w+"x"+h+" "+x0+","+y0+","+x1+","+y1;
-        lock(camGate){if(key!=pingCorrKey){pingCorrKey=key;pingCorrX=pingCorrY=0;}ccx=pingCorrX;ccy=pingCorrY;pingSentX=wx;pingSentY=wy;pingSentTick=Environment.TickCount;}
+        lock(camGate){if(key!=pingCorrKey){pingCorrKey=key;pingCorrX=pingCorrY=0;}ccx=pingCorrX;ccy=pingCorrY;pingSentClose=Environment.TickCount-pingSentTick<3000;pingSentX=wx;pingSentY=wy;pingSentTick=Environment.TickCount;}
         POINT m=MinimapPixel(wx-ccx,wy-ccy,w,h,x0,y0,x1,y1);
         IntPtr at=new IntPtr((m.Y<<16)|(m.X&0xFFFF)),home=new IntPtr((back.Y<<16)|(back.X&0xFFFF));
         // Posted from a worker with short gaps (a press and release in one frame may be missed); the hover goes back after.
-        ThreadPool.QueueUserWorkItem(_=>{
+        // One ping at a time, a little apart (the map takes one per 0.25 game seconds).
+        ThreadPool.QueueUserWorkItem(_=>{lock(pingGate) {
             for(int k=0;k<=option&&option<4;k++){PostMessage(hwnd,WM_KEYDOWN,new IntPtr(0x91),new IntPtr(0x00460001));Thread.Sleep(15);PostMessage(hwnd,WM_KEYUP,new IntPtr(0x91),new IntPtr(unchecked((int)0xC0460001)));Thread.Sleep(15);}
             if(postAlt){PostMessage(hwnd,WM_SYSKEYDOWN,new IntPtr(0x12),new IntPtr(0x20380001));Thread.Sleep(20);}
             PostMessage(hwnd,WM_MOUSEMOVE,IntPtr.Zero,at);Thread.Sleep(20);
             PostMessage(hwnd,WM_LBUTTONDOWN,new IntPtr(1),at);Thread.Sleep(40);
             PostMessage(hwnd,WM_LBUTTONUP,IntPtr.Zero,at);Thread.Sleep(20);
-            if(postAlt){PostMessage(hwnd,WM_SYSKEYUP,new IntPtr(0x12),new IntPtr(unchecked((int)0xE0380001)));Thread.Sleep(20);}
-            PostMessage(hwnd,WM_MOUSEMOVE,IntPtr.Zero,home);
-        });
+            // Not while the player still holds Alt: the game would think it was let go.
+            if(postAlt&&GetAsyncKeyState(0x12)>=0){PostMessage(hwnd,WM_SYSKEYUP,new IntPtr(0x12),new IntPtr(unchecked((int)0xE0380001)));Thread.Sleep(20);}
+            PostMessage(hwnd,WM_MOUSEMOVE,IntPtr.Zero,home);Thread.Sleep(100);
+        }});
         var inv=System.Globalization.CultureInfo.InvariantCulture;
         log("Click bridge: ping "+what+" -> world "+wx.ToString("0.0",inv)+","+wy.ToString("0.0",inv)+" via minimap pixel "+m.X+","+m.Y+(ccx!=0||ccy!=0?" (offset correction "+ccx.ToString("0.0",inv)+","+ccy.ToString("0.0",inv)+")":""));
         return true;
@@ -510,6 +499,7 @@ class ClickBridge : IDisposable {
     // Minimap offset learned from where the map says the guest's pings landed (Ping section of the CoopBridge bank). The
     // minimap geometry below is a fit at one window size; other sizes and aspect ratios can shift it. Kept per window size and
     // map; each report moves the correction 70 % of the way to the observed error.
+    readonly object pingGate=new object();bool pingSentClose; // pings in quick succession: a report can't be matched to one, so nothing is learned
     double pingCorrX,pingCorrY,pingSentX,pingSentY;int pingSentTick=int.MinValue/2,pingReportSeq=-1;string pingCorrKey="";
     void ReadPingReport(Func<string,string,XElement> value) {
         var seq=value("Ping","seq");if(seq==null){if(pingReportSeq<0)pingReportSeq=0;return;}
@@ -519,7 +509,7 @@ class ClickBridge : IDisposable {
         Func<string,double> num=k=>{var v=value("Ping",k);return v==null?double.NaN:double.Parse(v.Attributes().First().Value,System.Globalization.CultureInfo.InvariantCulture);};
         double x=num("x"),y=num("y"),ex,ey,cx,cy;
         lock(camGate) {
-            if(double.IsNaN(x)||double.IsNaN(y)||Environment.TickCount-pingSentTick>5000)return;
+            if(double.IsNaN(x)||double.IsNaN(y)||pingSentClose||Environment.TickCount-pingSentTick>5000)return;
             ex=x-pingSentX;ey=y-pingSentY;
             if(Math.Abs(ex)>8||Math.Abs(ey)>8||(Math.Abs(ex)<0.4&&Math.Abs(ey)<0.4))return; // not this ping, or within a minimap pixel
             pingCorrX+=0.7*ex;pingCorrY+=0.7*ey;cx=pingCorrX;cy=pingCorrY;
@@ -528,55 +518,56 @@ class ClickBridge : IDisposable {
         log("Click bridge: guest ping landed "+ex.ToString("0.0",inv)+","+ey.ToString("0.0",inv)+" off; minimap offset correction now "+cx.ToString("0.0",inv)+","+cy.ToString("0.0",inv));
     }
 
-    // Ping panel. Holding Alt opens SC2's ping panel (attack / on my way / retreat / defend), but not for the guest (its world
-    // input layer is gated like its clicks). So the bridge draws one: after PanelDelayMs of Alt over the world, four buttons
-    // above the cursor in a click-through overlay; a click on one pings that type where the panel opened, releasing Alt closes it.
-    const int PanelDelayMs=180;const uint WM_APP_TESTPANEL=0x8003;
+    // Ping panel, used as SC2's own (which the guest doesn't get: its world input is gated like its clicks): with Alt held, the
+    // left button opens it where the cursor is, the direction the mouse moves in picks the type and releasing the button pings
+    // there; again for each further ping while Alt stays held. A quick click without moving is a plain ping; releasing on the
+    // middle button, a right-click or Esc is none. The panel (PingPanel.cs) is a click-through overlay.
+    const int PanelDelayMs=150,PanelMovePixels=8;const uint WM_APP_TESTPANEL=0x8003;
     static readonly string[] PanelNames={"Attack","On my way","Retreat","Defend"};
-    static readonly System.Drawing.Color[] PanelColors={System.Drawing.Color.FromArgb(196,58,48),System.Drawing.Color.FromArgb(44,128,200),
-        System.Drawing.Color.FromArgb(214,158,40),System.Drawing.Color.FromArgb(60,156,82)};
-    IntPtr pingPanel,panelHwnd;volatile bool panelShown;bool altArmed;POINT panelOrigin,testPanelAt;int panelHover=-1;
-    RECT panelScreen;int panelButtonW,panelButtonH,panelGap;
+    IntPtr pingPanel,panelHwnd;volatile bool panelShown;bool pingDown,pingAlt;POINT panelOrigin,panelCentre,panelStart,testPanelAt;int panelHover=-1;double panelScale;
+
+    void EndPingGesture(){pingDown=false;HidePingPanel();}
+    void OpenPingPanel(){RECT r;GetClientRect(panelHwnd,out r);ShowPingPanel(panelHwnd,panelOrigin,r.Right,r.Bottom);}
+    void PingDrag(POINT at) {
+        if(!panelShown&&(Math.Abs(at.X-panelStart.X)>=PanelMovePixels||Math.Abs(at.Y-panelStart.Y)>=PanelMovePixels))OpenPingPanel();
+        if(!panelShown)return;
+        int hit=PanelHit(at);if(hit!=panelHover){panelHover=hit;DrawPingPanel();}
+    }
+    void PingRelease(POINT at) {
+        PingDrag(at);int hit=panelShown?PanelHit(at):-1;EndPingGesture();if(hit==PingPanelArt.Close)return;
+        RECT r;GetClientRect(panelHwnd,out r);int px,py;if(!MapZoomed(panelOrigin.X,panelOrigin.Y,r.Right,r.Bottom,out px,out py))return;
+        POINT back=at;ScreenToClient(panelHwnd,ref back);
+        Ping(panelHwnd,px,py,r.Right,r.Bottom,back,pingAlt,(hit>=0?"panel "+PanelNames[hit]+" at":"from")+" client "+panelOrigin.X+","+panelOrigin.Y+(pingAlt?"":" (ping mode)"),hit);
+    }
 
     void CreatePingPanel() {
         if(box==IntPtr.Zero)throw new Exception("needs the overlay window class");
         pingPanel=CreateWindowEx(0x80000|0x20|0x8000000|0x80|0x8,"SC2CoopDragBox","",0x80000000,0,0,1,1,IntPtr.Zero,IntPtr.Zero,GetModuleHandle(null),IntPtr.Zero);
         if(pingPanel==IntPtr.Zero)throw new Exception("CreateWindowEx "+Marshal.GetLastWin32Error());
         overlayOwners[pingPanel]=this;
-        SetLayeredWindowAttributes(pingPanel,BoxKey,255,1);
     }
 
     // hwnd/p: guest window and client point (the ping's spot). Runs on the hook thread.
     void ShowPingPanel(IntPtr hwnd,POINT p,int w,int h) {
         if(pingPanel==IntPtr.Zero||ExclusiveFullscreen.Check())return;
-        double k=h/720.0;panelButtonW=(int)(86*k);panelButtonH=(int)(28*k);panelGap=(int)(5*k);
-        int total=4*panelButtonW+3*panelGap;
-        var tl=new POINT{X=Math.Max(0,Math.Min(w-total,p.X-total/2)),Y=Math.Max(0,p.Y-panelButtonH-(int)(18*k))};
-        ClientToScreen(hwnd,ref tl);
-        panelScreen=new RECT{Left=tl.X,Top=tl.Y,Right=tl.X+total,Bottom=tl.Y+panelButtonH};
-        panelHwnd=hwnd;panelOrigin=p;panelHover=-1;panelShown=true;
-        SetWindowPos(pingPanel,new IntPtr(-1),tl.X,tl.Y,total,panelButtonH,0x10|0x40);
-        Redraw(pingPanel);
+        panelScale=h/1200.0;panelCentre=p;ClientToScreen(hwnd,ref panelCentre);
+        var corner=new POINT();ClientToScreen(hwnd,ref corner);panelClip=new System.Drawing.Rectangle(corner.X,corner.Y,w,h);
+        panelHwnd=hwnd;panelOrigin=p;panelShown=true;POINT cursor;GetCursorPos(out cursor);panelHover=PanelHit(cursor);
+        DrawPingPanel();
+        SetWindowPos(pingPanel,new IntPtr(-1),0,0,0,0,0x1|0x2|0x10|0x40); // topmost, shown, not activated
     }
-    void HidePingPanel(){if(pingPanel!=IntPtr.Zero){KillTimer(pingPanel,new IntPtr(2));if(panelShown){ShowWindow(pingPanel,0);panelShown=false;}}}
-    int PanelHit(POINT screen) {
-        if(!panelShown||screen.Y<panelScreen.Top||screen.Y>=panelScreen.Bottom||screen.X<panelScreen.Left||screen.X>=panelScreen.Right)return -1;
-        int x=screen.X-panelScreen.Left,i=x/(panelButtonW+panelGap);
-        return i<4&&x-i*(panelButtonW+panelGap)<panelButtonW?i:-1;
-    }
-    void PaintPingPanel(IntPtr dc,RECT r) {
-        FillRect(dc,ref r,boxKeyBrush);
-        using(var g=System.Drawing.Graphics.FromHdc(dc))
-        using(var font=new System.Drawing.Font("Segoe UI",Math.Max(9f,panelButtonH*0.46f),System.Drawing.FontStyle.Bold,System.Drawing.GraphicsUnit.Pixel)) {
-            for(int i=0;i<4;i++) {
-                var rect=new System.Drawing.Rectangle(i*(panelButtonW+panelGap),0,panelButtonW,panelButtonH);
-                var c=PanelColors[i];if(i==panelHover)c=System.Drawing.Color.FromArgb(Math.Min(255,c.R+40),Math.Min(255,c.G+40),Math.Min(255,c.B+40));
-                using(var b=new System.Drawing.SolidBrush(c))g.FillRectangle(b,rect);
-                using(var pen=new System.Drawing.Pen(i==panelHover?System.Drawing.Color.White:System.Drawing.Color.FromArgb(20,24,30),2))g.DrawRectangle(pen,rect.X+1,rect.Y+1,rect.Width-2,rect.Height-2);
-                System.Windows.Forms.TextRenderer.DrawText(g,PanelNames[i],font,rect,System.Drawing.Color.White,System.Windows.Forms.TextFormatFlags.HorizontalCenter|System.Windows.Forms.TextFormatFlags.VerticalCenter);
-            }
+    System.Drawing.Rectangle panelClip; // the game window on the screen: nothing of the panel is drawn outside it
+    void DrawPingPanel() {
+        using(var picture=PingPanelArt.Compose(panelScale,panelHover)) {
+            int left=panelCentre.X-picture.Width/2,top=panelCentre.Y-picture.Height/2;var inside=panelClip;inside.Offset(-left,-top);
+            using(var g=System.Drawing.Graphics.FromImage(picture)){g.SetClip(inside,System.Drawing.Drawing2D.CombineMode.Exclude);g.Clear(System.Drawing.Color.Transparent);}
+            PingPanelArt.Show(pingPanel,picture,left,top);
         }
     }
+    void HidePingPanel(){if(pingPanel!=IntPtr.Zero){KillTimer(pingPanel,new IntPtr(2));if(panelShown){ShowWindow(pingPanel,0);panelShown=false;}}}
+    // 0-3 ping type, PingPanelArt.Close, -1 none.
+    int PanelHit(POINT screen) {return panelShown?PingPanelArt.Hit((screen.X-panelCentre.X)/panelScale,(screen.Y-panelCentre.Y)/panelScale):-1;}
+
     // Minimap geometry, fitted on The Outlaws at 1280x720 (2026-10-20, three minimap clicks against the map's world positions,
     // within 0.1 world units): a square of 0.2376 h, its left edge 0.0293 h from the client's left and its bottom 0.0139 h
     // above the client's bottom, showing the playable area scaled to fit and centred. Assumes the console scales with height.
@@ -717,16 +708,18 @@ class ClickBridge : IDisposable {
         if(msg==0x14)return new IntPtr(1);           // WM_ERASEBKGND: painted below
         if(msg==0x84)return new IntPtr(-1);          // WM_NCHITTEST: HTTRANSPARENT
         if(msg==0x21)return new IntPtr(3);           // WM_MOUSEACTIVATE: MA_NOACTIVATE
-        if(msg==0x113&&hwnd==pingPanel) {          // WM_TIMER: Alt held long enough
-            KillTimer(hwnd,new IntPtr(2));IntPtr aw;POINT ap;int aww,awh;
-            if(altArmed&&GetAsyncKeyState(0x12)<0&&WorldPoint(lastMove,out aw,out ap,out aww,out awh))ShowPingPanel(aw,ap,aww,awh);
+        if(msg==0x113&&hwnd==pingPanel) {          // WM_TIMER: the button is being held
+            KillTimer(hwnd,new IntPtr(2));if(pingDown&&!panelShown)OpenPingPanel();
             return IntPtr.Zero;
         }
-        if(msg==0x0F&&hwnd==pingPanel){PAINTSTRUCT ps;IntPtr dc=BeginPaint(hwnd,out ps);RECT r;GetClientRect(hwnd,out r);PaintPingPanel(dc,r);EndPaint(hwnd,ref ps);return IntPtr.Zero;}
+        if(msg==WM_APP_TESTACTION){testAction();return IntPtr.Zero;}
         if(msg==WM_APP_TESTPANEL) {
             if(wParam==IntPtr.Zero){HidePingPanel();return IntPtr.Zero;}
             IntPtr gw=client.Process.MainWindowHandle;RECT gr;GetClientRect(gw,out gr);
-            ShowPingPanel(gw,testPanelAt,gr.Right,gr.Bottom);panelHover=(int)wParam-1;InvalidateRect(pingPanel,IntPtr.Zero,false);return IntPtr.Zero;
+            ShowPingPanel(gw,testPanelAt,gr.Right,gr.Bottom);panelHover=(int)wParam-1;DrawPingPanel();
+            string save=Environment.GetEnvironmentVariable("SC2_COOP_TEST_PANELPNG");
+            if(!string.IsNullOrEmpty(save))using(var picture=PingPanelArt.Compose(panelScale,panelHover))picture.Save(save,System.Drawing.Imaging.ImageFormat.Png);
+            return IntPtr.Zero;
         }
         if(msg==0x113&&hwnd==marker){KillTimer(hwnd,new IntPtr(1));ShowWindow(hwnd,0);return IntPtr.Zero;} // WM_TIMER
         if(msg==WM_APP_TESTMARKER){ShowMarker(client.Process.MainWindowHandle,testMarker,false);return IntPtr.Zero;}
@@ -816,8 +809,23 @@ class ClickBridge : IDisposable {
         IntPtr hwnd=client.Process.MainWindowHandle;RECT r;GetClientRect(hwnd,out r);
         Ping(hwnd,fx,fy,r.Right,r.Bottom,new POINT{X=r.Right/2,Y=r.Bottom/3},true,"(test) feature "+fx+","+fy,-1);
     }
+    // Test hook (SC2_COOP_TEST_PINGDRAG "x,y,dx,dy,ms;..."): Alt + left button at client point x,y, moved by dx,dy, held ms, released,
+    // through the handlers real input uses (on the hook thread), without the mouse.
+    public void TestPingDrag(int x,int y,int dx,int dy,int ms,int waitMs=0) {
+        Thread.Sleep(waitMs);
+        IntPtr hwnd=client.Process.MainWindowHandle;var a=new POINT{X=x,Y=y};ClientToScreen(hwnd,ref a);var to=new POINT{X=a.X+dx,Y=a.Y+dy};
+        Action<Action> run=f=>{testAction=f;SendMessage(pingPanel,WM_APP_TESTACTION,IntPtr.Zero,IntPtr.Zero);};
+        testGesture=true;run(()=>{pingDown=true;pingAlt=true;panelHwnd=hwnd;panelOrigin=new POINT{X=x,Y=y};panelStart=a;SetTimer(pingPanel,new IntPtr(2),PanelDelayMs,IntPtr.Zero);});
+        if(dx!=0||dy!=0)run(()=>PingDrag(to));
+        Thread.Sleep(ms);log("Click bridge: (test) panel "+(panelShown?"open, "+(panelHover<0?"nothing":panelHover<4?PanelNames[panelHover]:"close button")+" lit":"not open"));
+        POINT c;GetCursorPos(out c);log("Click bridge: (test) real cursor "+c.X+","+c.Y+", Alt "+(GetAsyncKeyState(0x12)<0?"down":"up")+", guest window "+(GetForegroundWindow()==hwnd?"in front":"behind"));
+        run(()=>PingRelease(to));testGesture=false;
+    }
+    volatile bool testGesture; // a test gesture runs: the real mouse stays out of it
+    const uint WM_APP_TESTACTION=0x8004;volatile Action testAction;
+    [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr hwnd,uint msg,IntPtr wParam,IntPtr lParam);
     // Test hook (SC2_COOP_TEST_PINGAT): an Alt+click at guest client point x,y (option -1), or the ping panel opened there with
-    // button `option` highlighted for 2 s and then clicked. Same mapping and posting as the real input.
+    // button `option` highlighted for 2 s and then clicked (SC2_COOP_TEST_PANELPNG: also saved to that file). Same mapping and posting as the real input.
     public void TestPingAt(int x,int y,int option) {
         IntPtr hwnd=client.Process.MainWindowHandle;RECT r;GetClientRect(hwnd,out r);int fx,fy;
         if(option>=0&&pingPanel!=IntPtr.Zero){testPanelAt=new POINT{X=x,Y=y};PostMessage(pingPanel,WM_APP_TESTPANEL,new IntPtr(option+1),IntPtr.Zero);Thread.Sleep(2000);PostMessage(pingPanel,WM_APP_TESTPANEL,IntPtr.Zero,IntPtr.Zero);}
@@ -826,9 +834,9 @@ class ClickBridge : IDisposable {
 
     // Test hook (SC2_COOP_TEST_BRIDGE): the items a real drag and right-click produce after the hook, without moving the mouse.
     // Test hook (SC2_COOP_TEST_SELECT): a plain left click at a feature-layer point, as the hook would queue it.
-    public void TestSelect(int x,int y) {
-        queue.Add(new Item{Kind=Kind.LeftClick,X=x,Y=y,SelectType=1,Tick=Environment.TickCount,SeqAtInput=-2,InputTick=Environment.TickCount-TargetWaitMs,
-            Body=Spatial(Wire.Msg(3,Wire.Msg(1,Point(x,y)),Wire.Num(2,1))),What="test select "+x+","+y});
+    public void TestSelect(int x,int y,ulong type=1) {
+        queue.Add(new Item{Kind=Kind.LeftClick,X=x,Y=y,SelectType=type,Tick=Environment.TickCount,SeqAtInput=-2,InputTick=Environment.TickCount-TargetWaitMs,
+            Body=Spatial(Wire.Msg(3,Wire.Msg(1,Point(x,y)),Wire.Num(2,type))),What="test select "+x+","+y});
     }
     public void TestDragAndSmart(int ax,int ay,int bx,int by,int fx,int fy) {
         Enqueue(Wire.Msg(4,Wire.Msg(1,Wire.Msg(1,Point(ax,ay)),Wire.Msg(2,Point(bx,by)))),"test rect "+ax+","+ay+"-"+bx+","+by);
@@ -869,7 +877,7 @@ class ClickBridge : IDisposable {
         if(pair!=0){lastPredictedPair=pair;lastPredictedTick=Environment.TickCount;}
         if(shift){if(pair!=0)shiftChain=true;} else ClearPrediction();
         ulong type=(ulong)(ctrl?(shift?4:3):(shift?2:1));
-        queue.Add(new Item{Kind=Kind.TargetClick,X=x,Y=y,Shift=shift,Pair=pair,SelectType=type,Tick=Environment.TickCount,
+        queue.Add(new Item{Kind=Kind.TargetClick,X=x,Y=y,Shift=shift,Pair=pair,SelectType=type,Tick=Environment.TickCount,SeqAtInput=seqAtUiInput,InputTick=lastUiInputTick,
             Body=Spatial(Wire.Msg(3,Wire.Msg(1,Point(x,y)),Wire.Num(2,type))),What=(pair!=0?"target (guessed from "+PairName(pair)+") ":"target ")+x+","+y+" "+from});
     }
     static string KeyName(int k) {return k>=0x1000?"card "+(k-0x1000):(k>=0x30&&k<=0x5A)?((char)k).ToString():"0x"+k.ToString("X2");}
@@ -908,12 +916,14 @@ class ClickBridge : IDisposable {
     void SendLoop() {
         foreach(var item in queue.GetConsumingEnumerable()) {
             try {
-                byte[] body=item.Body;string what=item.What;bool esc=false,cutShort=false;ulong result;
+                byte[] body=item.Body;string what=item.What;bool esc=false,cutShort=false,blocked=false;ulong result;
                 if(item.Kind==Kind.RightClick)Interlocked.Decrement(ref pendingRight);
                 if(item.Kind==Kind.TargetClick) {
                     // Queued so units that cannot use the ability keep their orders; the map restores them.
                     result=Send(Probe(item.X,item.Y,item.Shift));
-                    if(result==1){what+=" via probe"+(item.Shift?" (shift)":"");esc=!item.Shift;}
+                    if(result==1){esc=!item.Shift;what+=" via probe"+(item.Shift?" (shift)":"");}
+                    else if(TargetingFor(item,out cutShort)&&DirectTarget(item,out what,out blocked)){result=1;esc=!item.Shift;}
+                    else if(blocked){log("Click bridge: "+what+": can't be placed there");continue;}
                     else {
                         // The selection can't take a Move (e.g. only buildings): not a targeted command after all.
                         if(item.Pair!=0)learned[item.Pair]=false;
@@ -927,6 +937,8 @@ class ClickBridge : IDisposable {
                         PressEscape();ignoreTargetOn=true;log("Click bridge: right-click cancels targeting "+targetAbil);continue;
                     }
                     result=Send(body);
+                    if(result!=1&&esc&&DirectTarget(item,out what,out blocked))result=1;
+                    if(blocked){log("Click bridge: "+what+": can't be placed there");continue;}
                     if(cutShort)what+=" (targeting wait cut short by a right-click)";
                     // Not after a cut-short wait: the click may have been meant for targeting, so don't grab a nearby unit.
                     if(result==3&&item.Kind==Kind.LeftClick&&!esc&&!cutShort&&item.SelectType!=0){int x,y,tried;if(SnapSelect(item,out x,out y,out tried)){result=1;what+=" (hit at "+x+","+y+")";}else what+=" ("+tried+" spots around it missed too)";}
@@ -974,6 +986,49 @@ class ClickBridge : IDisposable {
         for(int i=-side;i<=side;i++)for(int j=-side;j<=south;j++)if(i!=0||j!=0)l.Add(new[]{i*step,j*step});
         return l.OrderBy(o=>o[0]*o[0]+(o[1]>0?o[1]*o[1]/4.0:o[1]*o[1])).ThenBy(o=>-o[1]).ToList();
     }
+    // Targeted commands of structures (an add-on elsewhere: the building lifts off, lands there and builds; rally points, scans):
+    // a structure takes no Move, so the probe is refused. The command itself goes to the game's API instead, by the ability's
+    // name and command number from the map's report. Abilities are looked up in the running game's data (mods included).
+    volatile Dictionary<string,List<ulong>> abilityIds;
+    void LoadAbilities() {
+        var ids=new Dictionary<string,List<ulong>>(StringComparer.OrdinalIgnoreCase);var data=client.Request(13,Wire.Num(1,1),20).M(13);
+        if(data.Fields.ContainsKey(1))foreach(var raw in data.Fields[1]) {
+            var a=Wire.Parse((byte[])raw);string key=a.S(2)+","+a.N(3);List<ulong> l;
+            if(a.N(1)==0||a.S(2)=="")continue;
+            if(!ids.TryGetValue(key,out l))ids[key]=l=new List<ulong>();
+            l.Add(a.N(1));
+        }
+        abilityIds=ids;log("Click bridge: "+ids.Count+" ability commands in the game's data");
+    }
+    // blocked: the game's own answer is that the building can't stand there. Then nothing is sent (the API would let it lift off
+    // and hover) and targeting stays on, as in the native client.
+    bool DirectTarget(Item item,out string what,out bool blocked) {
+        blocked=false;
+        string abil=targetAbil;int cmd=targetCmd;what="target "+abil+" "+cmd+" "+item.X+","+item.Y;
+        if(abil=="")return false;
+        if(abilityIds==null)LoadAbilities();
+        List<ulong> found;if(!abilityIds.TryGetValue(abil+","+cmd,out found)||found.Count==0){log("Click bridge: "+what+": the probe was refused and the game's API doesn't list the ability");return false;}
+        if(abil.IndexOf("AddOn",StringComparison.OrdinalIgnoreCase)>=0&&SpotBlocked(found[0],item.X,item.Y)){blocked=true;return false;}
+        ulong result=0;
+        foreach(ulong id in found) {
+            result=Send(Spatial(Wire.Msg(1,Wire.Num(1,id),Wire.Msg(2,Point(item.X,item.Y)),item.Shift?Wire.Num(4,1):new byte[0])));
+            if(result==1){what+=" sent itself (ability "+id+")";return true;}
+        }
+        log("Click bridge: "+what+" refused by the game (ability "+string.Join("/",found)+", result "+result+")");return false;
+    }
+    // Only refused when the camera position is known and every spot within a pixel's error is blocked.
+    bool SpotBlocked(ulong ability,int fx,int fy) {
+        double cx,cy;lock(camGate){if(!camKnown)return false;cx=camX;cy=camY;}
+        double wx=cx+(fx/(double)cal.Resolution-0.5)*cal.FeatureWidth,wy=cy-(fy/(double)cal.Resolution-0.5)*cal.FeatureWidth;
+        var spots=new List<byte[]>();foreach(double dx in new[]{-0.2,0.2})foreach(double dy in new[]{-0.2,0.2})
+            spots.Add(Wire.Msg(3,Wire.Num(1,ability),Wire.Msg(2,Wire.Float(1,(float)(Math.Floor(wx+dx)+0.5)),Wire.Float(2,(float)(Math.Floor(wy+dy)+0.5)))));
+        var answer=client.Request(14,Wire.Join(Wire.Join(spots.ToArray()),Wire.Num(4,1)),10).M(14);
+        if(!answer.Fields.ContainsKey(3))return false;
+        // 1: fine; 53 on a supply depot. The neighbouring codes are the other placement errors.
+        var results=answer.Fields[3].Select(x=>Wire.Parse((byte[])x).N(1)).ToList();
+        log("Click bridge: placement check "+wx.ToString("0.0")+","+wy.ToString("0.0")+": "+string.Join(",",results));
+        return results.Count==spots.Count&&results.All(x=>x>=40&&x<=60);
+    }
     ulong Send(byte[] body) {var r=SendAll(body);return r.Count>0?r[0]:0UL;}
     // Results of a RequestAction, one per action (repeated enum, packed or not).
     List<ulong> SendAll(byte[] body) {
@@ -997,7 +1052,7 @@ class ClickBridge : IDisposable {
                 if(path==null) {
                     if(Environment.TickCount-nextSearch<0)continue;nextSearch=Environment.TickCount+1000;
                     path=Directory.Exists(bankRoot)?Directory.EnumerateFiles(bankRoot,"CoopBridge.SC2Bank",SearchOption.AllDirectories).FirstOrDefault():null;
-                    if(path!=null)log("Click bridge: reading targeting state from "+path);
+                    if(path!=null){log("Click bridge: reading targeting state from "+path);LoadAbilities();}
                     continue;
                 }
                 var t=File.GetLastWriteTimeUtc(path);if(t==stamp)continue;stamp=t;
@@ -1007,6 +1062,7 @@ class ClickBridge : IDisposable {
                 ReadCamera(value);ReadPingReport(value);
                 var seq=value("Target","seq");var on=value("Target","on");var abil=value("Target","abil");if(seq==null)continue;
                 targetAbil=abil!=null?(string)abil.Attribute("string")??"":"";
+                var cmdValue=value("Target","cmd");targetCmd=cmdValue!=null?int.Parse((string)cmdValue.Attribute("int")):0;
                 bool nowOn=on!=null&&(string)on.Attribute("flag")=="1";int newSeq=int.Parse((string)seq.Attribute("int"));
                 if(!nowOn)ignoreTargetOn=false;
                 if(nowOn&&newSeq!=targetSeq&&!ignoreTargetOn) {

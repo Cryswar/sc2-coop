@@ -9,7 +9,7 @@
 // are native ping events. As Liberty's ping panel does (libLbty_gf_EnableDisablePingPanel, not called here because Kit
 // missions may not include LibertyLib, and a missing library breaks the whole map script), native pings of both players
 // are hidden, the ping panel frame is shown, and CoopPingEvent draws every ping for the pinging player and its allies, by
-// type (EventPingOption: 0 attack, 1 on my way, 2 retreat, 3 defend). The guest's native ping panel (hold Alt) isn't shown
+// type (EventPingOption: 0 attack, 1 on my way, 2 retreat, 3 defend). The guest's native ping panel (Alt + left button held) isn't shown
 // either, so the bridge draws its own and sends the chosen type as 1-4 Scroll Lock presses just before the minimap click.
 // coopGuestPings/coopGuestPingLast are declared in BuildMap's script header so campaign_diagnostics.galaxy can report them.
 const int coopUiGuest = 6;

@@ -32,6 +32,16 @@ rewrites campaign maps. How the launcher fits together: [ARCHITECTURE.md](ARCHIT
 - **The joiner's world clicks are dropped.**
   - The joining client ignores its own world clicks, but accepts the same clicks as feature-layer actions through
     its own API: hence the click bridge.
+- **An order event can be your own order.** Orders issued by a trigger raise order events after the trigger is done, so a
+  "busy" flag doesn't cover them. The guest's Patrol was taken for a new bridge probe and re-issued every game loop: units
+  never moved (2026-12-27). Fix: probes are orders with both the user and the queued flag.
+- **Sounds of the native click are lost with it**: the map plays the building placement sound for the guest
+  (`PlacementSound` of the building's actor). Most of those sounds are 3D (`Mode` `3DWorld`): `SoundPlay` without a position
+  makes them nearly silent, so they need `SoundPlayAtPoint`. The supply depot's is a plain UI sound and hid the problem.
+- **Structures refuse the bridge's Move probe**, so their targeted commands (an add-on elsewhere, the Rally button) were lost.
+  The bridge sends those through the API as the ability itself. The API also accepts a blocked spot for an add-on (the
+  building lifts off and hovers), so the bridge asks the game's placement query first.
+- **`sound` is a type name in Galaxy.** A variable called `sound` stops the whole map script from loading, silently.
   - The creator's native world input needs `raw=true` in InterfaceOptions.
 - **Objectives end the game.** Setting any objective to completed or failed ends the API game for both clients
   (status 5). The launcher shows a name suffix instead.
@@ -130,6 +140,9 @@ A mission the launcher starts is not a transition map: `GameIsTransitionMap()` i
 - **One map made the whole campaign's progress per-player.** A single map listing `WCampaign` and its siblings for a second
   player (2026-11-29, a map copied from a co-op one) made them player banks for the campaign, so the host's progress was no
   longer sent to the guest, saved or reset (v0.2.0). Fix: the libraries' own banks never count as player banks.
+- **Leftover bank listings made a single-player edition "per-player"** (2026-12-27): 7 maps of WoL+ for CCM still listed its
+  bank for player 14, as its co-op edition does, so separate Hyperion upgrades were off ("Set by the map"). Fix: listings
+  only count in maps with a second human player.
 - **The guest's slot started with extra upgrades** (2026-11-29): WoL@Kit's tech setup gave the cloned slot six upgrades player 1
   didn't have. Fix: in automatic two-army missions they are taken away once, at the start.
 - **Reading every map whole to get one file** made the launcher window 7 s slower to open (2026-11-29): use
@@ -139,6 +152,9 @@ A mission the launcher starts is not a transition map: `GameIsTransitionMap()` i
   victory trigger for the guest (`TriggerAddEventPlayerLeft(..., c_gameResultVictory)`, e.g. WoL+ paying each player)
   never ran for the guest (2026-10-25). Fix: when player 1 leaves with a result, the guest's slot gets the same, and the
   guest's launcher waits up to 10 s for its own game to end before closing it.
+- **Two games on one PC share the bank folder.** In a local session both hubs recorded picks in the same `CoopHub` bank, so
+  the launcher took the second window's pick for the first's, launched it again in the window that had made it, and the
+  other hub waited: black screen, no mission (2026-12-27). Fix: the second window's hub has its own bank.
 - **An unlisted bank loads empty.** `BankLoad` of a bank the map's `BankList.xml` doesn't list gives an empty bank; a
   `BankSave` then overwrites the player's file with it. WoL+'s library (loaded in the hub too) pays victories in any map,
   and the hub's mission launch is player 1's victory: both players' `cryswolcoop` came back empty (2026-10-25). Fix: the
@@ -175,7 +191,8 @@ A mission the launcher starts is not a transition map: `GameIsTransitionMap()` i
 - **Snapshot banks look like the campaign bank.** Each mission's own bank has the same `TechStatus`/`MercStatus` sections as
   `TCampaign`. Merge only the campaign bank, or restarts get the wrong player's purchases.
 - **Copying tech by comparing players undoes separate purchases.** Anything that "gives the guest what player 1 has" must
-  know which differences are bought on purpose (`CoopOwnScan`).
+  know which differences are bought on purpose (`CoopOwnScan`). `TechTreeUnitAllow` also allows the train/build commands of
+  that unit, so those have to be left out as well (`CoopOwnUnit`).
 
 ## Testing
 

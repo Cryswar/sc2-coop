@@ -33,6 +33,7 @@ int coopProbeSingle = 0;
 int coopProbeExtraCount = 0;
 string coopProbeLast = "";
 string coopProbeFlags = "";
+string coopProbeSound = "";
 // Resolution paths (CoopCandidates): 0 exact, 1 face, 2 alias, 3 hotkey, 4 uncarded, 5 none (queue restored).
 int[6] coopResolveCount;
 int coopResolvedPath = 5;
@@ -67,6 +68,7 @@ void CoopTargetWrite() {
     BankValueSetFromInt(b, "Probe", "extra", coopProbeExtraCount);
     BankValueSetFromString(b, "Probe", "last", coopProbeLast);
     BankValueSetFromString(b, "Probe", "flags", coopProbeFlags);
+    BankValueSetFromString(b, "Probe", "sound", coopProbeSound);
     BankValueSetFromInt(b, "Resolve", "exact", coopResolveCount[0]);
     BankValueSetFromInt(b, "Resolve", "face", coopResolveCount[1]);
     BankValueSetFromInt(b, "Resolve", "alias", coopResolveCount[2]);
@@ -316,6 +318,32 @@ void CoopTakeBack(int i) {
     if (!coopProbeExtra[i]) { CoopRestoreQueue(coopProbeUnit[i], coopProbeOrder[i]); }
 }
 
+// The placement sound of a building, for the guest only: the game plays it with its own placement click, which the guest's
+// client drops. From the building's actor (named like the unit), else the default of the guest's race. Played at the spot:
+// most of these sounds are 3D ones (Mode 3DWorld), nearly silent without a position; the supply depot's is a plain UI sound.
+void CoopPlacementSound(string abil, int cmd, point at) {
+    string type = CatalogFieldValueGet(c_gameCatalogAbil, abil, "InfoArray[" + IntToString(cmd) + "].Unit", coopGuest);
+    string link = "";
+    if (type != "") { link = CatalogFieldValueGet(c_gameCatalogActor, type, "PlacementSound", coopGuest); }
+    coopProbeSound = type + " " + link;
+    if (link == "") {
+        link = "Terran_BuildingPlacement";
+        if (PlayerRace(coopGuest) == "Zerg") { link = "Zerg_BuildingPlacement"; }
+        if (PlayerRace(coopGuest) == "Prot") { link = "Protoss_BuildingPlacement"; }
+    }
+    SoundPlayAtPoint(SoundLink(link, -1), PlayerGroupSingle(coopGuest), at, 0.0, 100.0, 0.0);
+}
+
+// Structures that can't take a Move get the guest's targeted command itself from the bridge (add-ons elsewhere: the building
+// lifts off, lands there and builds). The game orders it natively; only the placement sound is missing.
+bool CoopAddOnOrder(bool testConditions, bool runActions) {
+    order o = EventUnitOrder();
+    if (!runActions || !coopTargeting || OrderGetPlayer(o) != coopGuest || !OrderGetFlag(o, c_cmdUser)) { return true; }
+    CoopPlacementSound(AbilityCommandGetAbility(OrderGetAbilityCommand(o)), AbilityCommandGetCommand(OrderGetAbilityCommand(o)), OrderGetTargetPosition(o));
+    CoopTargetWrite();
+    return true;
+}
+
 bool CoopProbeProcess(bool testConditions, bool runActions) {
     int i = 0;
     unitgroup selected;
@@ -427,7 +455,11 @@ bool CoopProbeProcess(bool testConditions, bool runActions) {
         queue = c_orderQueueReplace;
         if (AbilityCommandGetCommand(OrderGetAbilityCommand(probe)) == 1) { queue = c_orderQueueAddToEnd; }
         CoopTakeBack(i - 1);
-        if (UnitIssueOrder(u, real, queue)) { coopProbeIssued += 1; } else { coopProbeIssueFailed += 1; }
+        if (UnitIssueOrder(u, real, queue)) {
+            coopProbeIssued += 1;
+            a = AbilityCommandGetAbility(OrderGetAbilityCommand(real));
+            if (AbilityClass(a) == c_classIdCAbilBuild) { CoopPlacementSound(a, AbilityCommandGetCommand(OrderGetAbilityCommand(real)), OrderGetTargetPosition(probe)); }
+        } else { coopProbeIssueFailed += 1; }
         coopProbeLast = UnitGetType(u) + " " + AbilityCommandGetAbility(OrderGetAbilityCommand(real)) + " " + IntToString(AbilityCommandGetCommand(OrderGetAbilityCommand(real)))
             + " at " + FixedToString(PointGetX(OrderGetTargetPosition(probe)), 1) + "," + FixedToString(PointGetY(OrderGetTargetPosition(probe)), 1)
             + " orders now " + IntToString(UnitOrderCount(u));
@@ -449,6 +481,10 @@ bool CoopProbe(bool testConditions, bool runActions) {
         + " user " + IntToString(BoolToInt(OrderGetFlag(probe, c_cmdUser))) + " targeting " + IntToString(BoolToInt(coopTargeting));
     // Right-clicks (smart) on the ground also arrive as move orders; the bridge's probes are plain Move/Patrol.
     if (OrderGetFlag(probe, c_cmdSmartClick)) { return true; }
+    // Probes are the guest's own queued orders. Without "user" it is the real Move/Patrol issued by CoopProbeProcess (its event
+    // comes after coopProbeBusy is off again): taken for a new probe, it was swapped every game loop and the unit never moved
+    // (Patrol did nothing for player 2, 2026-12-27). Without "queued" it is a native Move/Patrol click on the minimap.
+    if (!OrderGetFlag(probe, c_cmdUser) || !OrderGetFlag(probe, c_cmdQueued)) { return true; }
     coopProbeSeen += 1;
     coopProbeUnit[coopProbeCount] = EventUnit();
     coopProbeOrder[coopProbeCount] = probe;
@@ -464,10 +500,16 @@ bool CoopProbeRegister(bool testConditions, bool runActions) {
     int i = 0;
     int count = CatalogEntryCount(c_gameCatalogAbil);
     string abil;
+    int c;
+    trigger addOn = TriggerCreate("CoopAddOnOrder");
     if (!runActions) { return true; }
     while (i < count) {
         abil = CatalogEntryGet(c_gameCatalogAbil, i);
         i += 1;
+        if (CatalogEntryIsValid(c_gameCatalogAbil, abil) && AbilityClass(abil) == c_classIdCAbilBuild && CatalogFieldValueGet(c_gameCatalogAbil, abil, "Type", coopGuest) == "AddOn") {
+            c = 0;
+            while (c < 5) { TriggerAddEventUnitOrder(addOn, null, AbilityCommand(abil, c)); c += 1; }
+        }
         if (abil != "move" && CatalogEntryIsValid(c_gameCatalogAbil, abil) && AbilityClass(abil) == c_classIdCAbilMove) {
             TriggerAddEventUnitOrder(coopProbeTrigger, null, AbilityCommand(abil, 0));
             TriggerAddEventUnitOrder(coopProbeTrigger, null, AbilityCommand(abil, 1));

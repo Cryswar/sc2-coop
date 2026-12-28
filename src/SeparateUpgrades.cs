@@ -7,6 +7,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Xml.Linq;
 
 static class SeparateUpgrades {
@@ -77,6 +78,16 @@ static class SeparateUpgrades {
     // copies whatever else a mission or mod gave player 1, leaves those alone: CoopOwnScan(false) with the host's tech applied
     // to the guest's slot, CoopOwnScan(true) with the guest's own.
     const string Marks=@"string CoopOwnAbil(string id, int j) { return ""coopOwn|a"" + id + "","" + IntToString(j); }
+// A unit whose unlock is each player's own: allowing a unit allows the commands that make it, which CoopTechTick copies.
+void CoopOwnUnit(string type) {
+    int i = 0;
+    abilcmd c;
+    while (i <= TechTreeUnitProducedAbilCmdCount(type)) {
+        c = TechTreeUnitProducedAbilCmd(type, i);
+        i += 1;
+        if (c != null) { DataTableSetBool(true, CoopOwnAbil(AbilityCommandGetAbility(c), AbilityCommandGetCommand(c)), true); }
+    }
+}
 bool CoopOwn(string key) { return DataTableGetBool(true, key); }
 void CoopOwnScan(bool diff) {
     int i = 1;
@@ -159,7 +170,7 @@ void CoopOwnApply() {
         i += 1;
     }
     libCamp_gf_ApplyCampaignTech($G);
-    i = 0;
+$M    i = 0;
     while (i <= 100) { libCamp_gv_tSX_Tech_Status[i] = coopOwnTech[i]; i += 1; }
     i = 0;
     while (i <= 16) { libCamp_gv_tSX_MercStatus[i] = coopOwnMerc[i]; i += 1; }
@@ -227,6 +238,28 @@ void CoopOwnTech() {
     CoopOwnScan(true);
 }
 ";
+    // Unlocks a mod's own library ties to player 1's research or armory (WoL+: Zeus with the Hercules research, tech labs without
+    // the tech reactor), read from its script and decided from the guest's own purchases instead. Runs while those are swapped in.
+    public static string ModUnlocks(string install,SortedDictionary<string,byte[]> map) {
+        var sb=new StringBuilder();byte[] b;
+        try {
+            foreach(var mod in TeamColors.ModPaths(install,map.TryGetValue("DocumentInfo",out b)?b:null)) {
+                // Scripts of a folder mod only: a packed one has no listing to go by.
+                string dir=Path.Combine(mod,"Base.SC2Data");if(!Directory.Exists(dir))continue;
+                foreach(var p in Directory.GetFiles(dir,"Lib*.galaxy"))sb.Append(Unlocks(File.ReadAllText(p)));
+            }
+        } catch(Exception e){Program.Log("Could not read the mods' unlocks: "+e.Message);}
+        return sb.ToString();
+    }
+    static string Unlocks(string script) {
+        var sb=new StringBuilder();
+        foreach(Match m in Regex.Matches(script,@"if \(\((libCamp_gf_Story(?:Research|Tech)StateCheck\(\w+, \w+\) == (?:true|false))\)\) \{((?:\s*TechTreeUnitAllow\(1, ""\w+"", (?:true|false)\);)+)\s*\}")) {
+            var calls=Regex.Matches(m.Groups[2].Value,@"TechTreeUnitAllow\(1, (""\w+""), (true|false)\)").Cast<Match>().ToList();
+            foreach(var c in calls)sb.Append("    CoopOwnUnit("+c.Groups[1].Value+");\n");
+            sb.Append("    if ("+m.Groups[1].Value+") {\n"+string.Concat(calls.Select(c=>"        TechTreeUnitAllow($G, "+c.Groups[1].Value+", "+c.Groups[2].Value+");\n"))+"    }\n");
+        }
+        return sb.ToString();
+    }
     // CoopOwnTech() and what it needs.
-    public static string Code(bool kit,string guest){return (Marks+(kit?Kit:Blizzard)).Replace("$G",guest).Replace("\r\n","\n");}
+    public static string Code(bool kit,string guest,string modUnlocks){return (Marks+(kit?Kit:Blizzard)).Replace("\r\n","\n").Replace("$M",modUnlocks).Replace("$G",guest);}
 }

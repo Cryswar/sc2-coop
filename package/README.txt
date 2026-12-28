@@ -95,7 +95,7 @@ Regarding the in-progress 2-faction mode;
 - Separate armies: a mission whose map has a second human player is played with an army each (the buddy plays that second player: own units, minerals, supply; allied with shared vision). Missions without one stay a shared army. When the campaign folder has such missions, the launcher shows how many in the "Separate armies" row (the host's choice counts):
   "Units the mission gives" (rescues, reinforcements): who found them (whose units are nearest), take turns, or both get them. "Mission money": both get it, or split it. Mission unlocks apply to both players. Missions that already give the buddy their own money, tech or units keep doing so, and the launcher doesn't add player 1's on top.
 - Own armies in normal missions (experimental, off by default; host's choice): "Normal missions: Own armies" in the "Separate armies" row. Terran Wings of Liberty missions only. The starting units are split between you, everything either of you harvests is shared half and half, and the buddy gets supply and some extra money. Each of you has your own command center in the same spot and sees only your own; expansions work the same way. If one is destroyed, so is the other. Other buildings belong to whoever built them.
-- Hyperion upgrades (host's choice, "Separate armies" row; only for missions where each of you has an army): "Host only": the host's armory, research and mercenaries count for both, and the buddy's shops are view only. "Separate": each of you has your own credits and buys in your own hub, and each army gets its own player's upgrades. Which missions are done stays the host's. The buddy's purchases are saved on the buddy's PC, for that host's campaign; the first time they start as a copy of the host's. When the host resets the campaign, the buddy's start over too. Missions played with a shared army use the host's upgrades. Not for Heart of the Swarm or campaigns with their own per-player bank.
+- Hyperion upgrades (host's choice, "Separate armies" row; only for missions where each of you has an army): "Host only": the host's armory, research and mercenaries count for both, and the buddy's shops are view only (trying to buy says so). "Separate": each of you has your own credits and buys in your own hub, and each army gets its own player's upgrades. Which missions are done stays the host's. The buddy's purchases are saved on the buddy's PC, for that host's campaign; the first time they start as a copy of the host's. When the host resets the campaign, the buddy's start over too. Missions played with a shared army use the host's upgrades. Not for Heart of the Swarm or campaigns with their own per-player bank.
 - Campaigns with their own per-player bank (a bank the maps list for both players, e.g. WoL+'s "cryswolcoop"): each of you keeps your own. The launcher never copies it from the host or swaps it with the co-op save, and "Reset…" doesn't touch it; it stays in your own Banks folder. When you win a mission the buddy's side is paid too, on the buddy's PC.
 - Not yet supported in co-op: the Simulator and the Arcade (you go back to the hub).
 
@@ -141,9 +141,9 @@ the buddy's world clicks for them:
   With "Campaign" ticked the color list is the campaign's own (mods can rename and add colors), so what you pick is what you get in its missions. "Custom color..." at the end of
   the list takes any color (Windows color picker); it is added to each mission's own color table. Some units and
   buildings in campaign missions keep their own colors whatever you pick, and the minimap keeps its usual colors.
-- Ping: Alt + left click in the world. The ping shows for both players. Hold Alt for a moment to get the ping panel
-  (Attack / On my way / Retreat / Defend; for the buddy the launcher draws it) and click one: that ping goes where the
-  panel opened. Each minimap shows your ally's view as a frame in your ally's color; Alt+V jumps to your ally's view.
+- Ping: Alt + left click in the world. The ping shows for both players. Hold Alt and keep the left button down to get the
+  ping panel (Attack / On my way / Retreat / Defend; for the buddy the launcher draws it), move towards one and release:
+  that ping goes where the panel opened. Releasing on the middle button sends none. Each minimap shows your ally's view as a frame in your ally's color; Alt+V jumps to your ally's view.
 - Medics and other units without an attack scan-move with the group on an attack-move.
 - Camera: the arrow keys scroll the camera straight away (the launcher moves it and keeps the keys from the game while
   the game window is in front). Right after a minimap click or a camera hotkey, a press waits a moment (under a
@@ -179,7 +179,7 @@ Known limitations
 - No saving in the middle of a mission.
 - Campaign hub: the same applies to WoL@Kit missions (their objectives are routed the same way); the campaign
   still records bonus objectives normally. Only the host can click Continue on the victory screen.
-- Clicks near cliffs may land slightly off. Clicking a building's rally point as the buddy is not supported yet.
+- Clicks near cliffs may land slightly off.
 - Logs: the local\runs folder next to SC2Coop.exe. Send launcher.log if something fails.
 - Antivirus: SC2Coop.exe is unsigned and reads the buddy's mouse and keyboard while the game window is in front
   (that's how the buddy's clicks reach the game). Earlier versions did that with system-wide input hooks, which looked

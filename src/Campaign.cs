@@ -450,6 +450,8 @@ static class CampaignMaps {
 
     // Separate-army choices for missions built in this run (the host's; CampaignRun sets them after connecting).
     public static SeparateOptions Separate=new SeparateOptions();
+    // The hub's bank for the launcher (picks, chat, save confirmations). secondWindow: the buddy's window in local mode.
+    public static string HubBank(bool secondWindow){return secondWindow?"CoopHubGuest":"CoopHub";}
     // Per-player banks of the campaign (CampaignBanks), listed in the hub too.
     public static HashSet<string> HubPlayerBanks=new HashSet<string>();
     // Whether the last hub built runs on WoL@Kit's library (else Blizzard's libCamp).
@@ -510,7 +512,10 @@ static class CampaignMaps {
             try {
                 byte[] list=MapArchive.ReadFile(p,"BankList.xml");if(list==null)continue;
                 var banks=XDocument.Parse(Encoding.UTF8.GetString(list)).Root.Elements("Bank").ToList();
-                var others=new HashSet<string>(banks.Where(b=>(string)b.Attribute("Player")!="1").Select(b=>(string)b.Attribute("Name")),StringComparer.OrdinalIgnoreCase);
+                // Only a map with a second human player can keep that player's progress: a single-player edition made from a co-op
+                // map may still list the second slot (WoL+ for CCM, 2026-12-27: no separate upgrades, the host's bank not synced).
+                byte[] info=MapArchive.ReadFile(p,"MapInfo");
+                var others=info==null||MapInfoPlayers.SecondHuman(info)<=0?new HashSet<string>():new HashSet<string>(banks.Where(b=>(string)b.Attribute("Player")!="1").Select(b=>(string)b.Attribute("Name")),StringComparer.OrdinalIgnoreCase);
                 foreach(var b in banks)if((string)b.Attribute("Player")=="1"){string n=(string)b.Attribute("Name");names.Add(n);if(!others.Contains(n))continue;
                     if(!LibraryBanks.Contains(n))playerBanks.Add(n);
                     else Program.Log("Campaign: "+Path.GetFileName(p)+" lists the campaign library's bank "+n+" for more than player 1; still synced from the host");}
@@ -712,6 +717,7 @@ int coopHubChatCount = 0;
 int coopHubNow = 0;
 int coopHubChatLabel = c_invalidDialogControlId;
 color coopHubMyColor;
+trigger coopHubNoBuy = null;
 color CoopHubRgb(int r, int g, int b) {
     return Color(IntToFixed(r) * 100.0 / 255.0, IntToFixed(g) * 100.0 / 255.0, IntToFixed(b) * 100.0 / 255.0);
 }
@@ -817,7 +823,11 @@ bool CoopHubBuyTest(bool testConds, bool runActions) {
     TriggerAddEventTimeElapsed(TriggerCreate(""CoopHubAutoSave""), 10.0, c_timeReal);")+(guestHub&&!kit&&!swarm?@"
     TriggerEnable(libCamp_gt_TSTechConsolePurchase, false);
     TriggerEnable(libCamp_gt_TS_MercUIPurchase, false);
-    TriggerEnable(libCamp_gt_TS_ResearchUIPurchase, false);":"")+(swarm?@"
+    TriggerEnable(libCamp_gt_TS_ResearchUIPurchase, false);
+    coopHubNoBuy = TriggerCreate(""CoopHubNoBuy"");
+    TriggerAddEventPurchaseMade(coopHubNoBuy, c_playerAny, c_invalidPurchaseItemId);
+    TriggerAddEventMercenaryPanelPurchase(coopHubNoBuy, c_playerAny);
+    TriggerAddEventResearchPanelPurchase(coopHubNoBuy, c_playerAny);":"")+(swarm?@"
     TriggerAddEventTimePeriodic(TriggerCreate(""CoopHubTransitionHook""), 0.25, c_timeReal);
     TriggerAddEventPlayerLeft(TriggerCreate(""CoopHubNoNextMap""), 1, c_gameResultVictory);":"")+(kit||swarm?"":@"
     TriggerEnable(libCamp_gt_TS_BattleReportMissionReplay, false);
@@ -865,7 +875,14 @@ bool CoopHubAutoSave(bool testConds, bool runActions) {
 void CoopHubShopNote() {
     CoopHubChatAdd(StringToText(""Co-op: view only. The host buys upgrades, research and mercenaries; they count for both of you."+(kit?" Changes made here are not kept.":"")+@"""));
 }
-"+(kit||swarm?"":@"// Mission Archives replay (Blizzard's library): its own trigger (libCamp_gt_TS_BattleReportMissionReplay, turned off)
+"+(guestHub&&!kit&&!swarm?@"// A purchase the turned-off triggers ignore: says so, instead of a button that does nothing (2026-12-27).
+bool CoopHubNoBuy(bool testConds, bool runActions) {
+    if (!runActions) { return true; }
+    SoundPlay(SoundLink(""UI_GenericError"", -1), PlayerGroupAll(), 100.0, 0.0);
+    CoopHubChatAdd(StringToText(""Not bought: only the host buys here. For upgrades of your own, the host picks Hyperion Upgrades: Separate in the launcher.""));
+    return true;
+}
+":"")+(kit||swarm?"":@"// Mission Archives replay (Blizzard's library): its own trigger (libCamp_gt_TS_BattleReportMissionReplay, turned off)
 // launches through the library, past CoopHubLaunchMissionId, so the pick wasn't recorded and the session ended (2026-10-23).
 // The same steps, through ours.
 bool CoopHubArchivesReplay(bool testConds, bool runActions) {
@@ -904,7 +921,10 @@ void CoopHubRecord(string lp_mission, bool lp_simulation, int lp_difficulty) {
     GameSetNextMap("""");
 }
 ":"");
-        f["MapScript.galaxy"]=Encoding.UTF8.GetBytes(s);AddBank(f,"CoopHub",1);
+        // Local mode: two hubs on one PC, which share the player's own bank folder. Each needs its own bank: with one, the
+        // launcher took the second window's pick for the first's, relaunched it there and left the first hub waiting (2026-12-27).
+        string hubBank=HubBank(tag=="-guest");s=s.Replace("BankLoad(\"CoopHub\"","BankLoad(\""+hubBank+"\"");
+        f["MapScript.galaxy"]=Encoding.UTF8.GetBytes(s);AddBank(f,hubBank,1);
         // Per-player banks the hub doesn't list itself: a BankLoad of an unlisted bank gives an empty one, and a BankSave then
         // wipes the player's file. WoL+'s library pays victories in any map (PlayerLeft with victory), and the hub's mission
         // launch is player 1's victory: both players' cryswolcoop came back empty (2026-10-25).
@@ -1005,7 +1025,7 @@ void CoopHubRecord(string lp_mission, bool lp_simulation, int lp_difficulty) {
         string sepBody="";
         if(separate) {
             if(OwnUpgrades)AddBank(f,kit?"WCampaign":"TCampaign",guest);
-            string sepDecls;s=SeparateArmies.Apply(s,guest,authored,kit,Separate,SeparateArmies.Pickups(Program.CurrentInstall,f,s),out sepDecls,out sepBody);prefix+=sepDecls;
+            string sepDecls;s=SeparateArmies.Apply(s,guest,authored,kit,Separate,SeparateArmies.Pickups(Program.CurrentInstall,f,s),OwnUpgrades&&!kit?SeparateUpgrades.ModUnlocks(Program.CurrentInstall,f):"",out sepDecls,out sepBody);prefix+=sepDecls;
             if(Environment.GetEnvironmentVariable("SC2_COOP_TEST_GUESTEND")=="1")AddBank(f,"CoopGuestEnd",guest);
             shared=shared.Replace("libNtve_ge_AllianceSetting_AllyWithSharedVisionControlAndSpending",authored?"libNtve_ge_AllianceSetting_AllyWithSharedVision":"CoopAutoAlliance()");
             // The guest keeps its own race and selection (the shared-army UI setup gives it player 1's race and Command Center).
@@ -1839,9 +1859,10 @@ class CampaignRun {
         var p=ReadPick(h.Who);if(p==null||Convert.ToInt32(p["seq"])<=h.Seq)return null;
         h.Announced=true;return p;
     }
+    string HubBankFile(string who){return Path.Combine(Banks(who),CampaignMaps.HubBank(Local&&who=="guest")+".SC2Bank");}
     int ReadHubInt(string who,string section,string key) {
         try {
-            string path=Path.Combine(Banks(who),"CoopHub.SC2Bank");if(!File.Exists(path))return 0;
+            string path=HubBankFile(who);if(!File.Exists(path))return 0;
             var s=XDocument.Load(path).Root.Elements("Section").FirstOrDefault(x=>(string)x.Attribute("name")==section);if(s==null)return 0;
             var k=s.Elements("Key").FirstOrDefault(x=>(string)x.Attribute("name")==key);if(k==null)return 0;
             return (int?)k.Element("Value").Attribute("int")??0;
@@ -1850,7 +1871,7 @@ class CampaignRun {
 
     // Hub chat (BuildKitHub's CoopHubChatOut): lines this hub's player typed since 'seen', from the CoopHub bank's Chat ring.
     List<string> ReadChat(string who,ref int seen) {
-        var lines=new List<string>();string path=Path.Combine(Banks(who),"CoopHub.SC2Bank");if(!File.Exists(path))return lines;
+        var lines=new List<string>();string path=HubBankFile(who);if(!File.Exists(path))return lines;
         try {
             var section=XDocument.Load(path).Root.Elements("Section").FirstOrDefault(s=>(string)s.Attribute("name")=="Chat");if(section==null)return lines;
             Func<string,XElement> v=k=>section.Elements("Key").Where(e=>(string)e.Attribute("name")==k).Select(e=>e.Element("Value")).FirstOrDefault();
@@ -1868,7 +1889,7 @@ class CampaignRun {
     }
 
     Dictionary<string,object> ReadPick(string who) {
-        string path=Path.Combine(Banks(who),"CoopHub.SC2Bank");if(!File.Exists(path))return null;
+        string path=HubBankFile(who);if(!File.Exists(path))return null;
         try {
             var section=XDocument.Load(path).Root.Elements("Section").FirstOrDefault(s=>(string)s.Attribute("name")=="Pick");if(section==null)return null;
             Func<string,XElement> v=k=>section.Elements("Key").Where(e=>(string)e.Attribute("name")==k).Select(e=>e.Element("Value")).FirstOrDefault();

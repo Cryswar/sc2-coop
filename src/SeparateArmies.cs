@@ -507,6 +507,12 @@ bool CoopAutoTest(bool testConds, bool runActions) {
         BankValueSetFromString(b, sec, ""allow"", ""marauder 1/"" + IntToString(TechTreeUnitCount(1, ""Marauder"", c_techCountCompleteOnly)));
         BankValueSetFromFlag(b, sec, ""allowed1_Marauder"", TechTreeUnitIsAllowed(1, ""Marauder""));
         BankValueSetFromFlag(b, sec, ""allowedG_Marauder"", TechTreeUnitIsAllowed($G, ""Marauder""));
+        BankValueSetFromFlag(b, sec, ""allowed1_Zeus"", TechTreeUnitIsAllowed(1, ""Zeus""));
+        BankValueSetFromFlag(b, sec, ""allowedG_Zeus"", TechTreeUnitIsAllowed($G, ""Zeus""));
+        BankValueSetFromFlag(b, sec, ""allowed1_TechLab"", TechTreeUnitIsAllowed(1, ""TechLab""));
+        BankValueSetFromFlag(b, sec, ""allowedG_TechLab"", TechTreeUnitIsAllowed($G, ""TechLab""));
+        BankValueSetFromFlag(b, sec, ""allowed1_TaurenSpaceMarine"", TechTreeUnitIsAllowed(1, ""TaurenSpaceMarine""));
+        BankValueSetFromFlag(b, sec, ""allowedG_TaurenSpaceMarine"", TechTreeUnitIsAllowed($G, ""TaurenSpaceMarine""));
         BankValueSetFromFlag(b, sec, ""allowed1_Thor"", TechTreeUnitIsAllowed(1, ""Thor""));
         BankValueSetFromFlag(b, sec, ""allowedG_Thor"", TechTreeUnitIsAllowed($G, ""Thor""));
         BankValueSetFromInt(b, sec, ""collected_before"", PlayerGetPropertyInt($G, c_playerPropMineralsCollected));
@@ -544,8 +550,8 @@ bool CoopAutoTest(bool testConds, bool runActions) {
     // decls go before the mission script (globals and prototypes, so the mission can call the wrappers), body after it (the
     // wrappers read mission globals such as gv_inCinematic, which must be declared first: a reference to a later global
     // makes the whole map script fail to load, silently).
-    public static string Apply(string s,int guestSlot,bool authored,bool kit,SeparateOptions options,List<Tuple<string,int,int>> pickups,out string decls,out string body) {
-        string code;s=Apply(s,guestSlot,authored,kit,options,pickups??new List<Tuple<string,int,int>>(),out code);
+    public static string Apply(string s,int guestSlot,bool authored,bool kit,SeparateOptions options,List<Tuple<string,int,int>> pickups,string modUnlocks,out string decls,out string body) {
+        string code;s=Apply(s,guestSlot,authored,kit,options,pickups??new List<Tuple<string,int,int>>(),modUnlocks,out code);
         var d=new StringBuilder();
         foreach(var line in code.Split('\n')) {
             if(Regex.IsMatch(line,@"^(const )?\w+ \w+ = [^;]*;$"))d.Append(line).Append('\n');
@@ -555,7 +561,7 @@ bool CoopAutoTest(bool testConds, bool runActions) {
         body=string.Join("\n",code.Split('\n').Where(l=>!Regex.IsMatch(l,@"^(const )?\w+ \w+ = [^;]*;$")));
         return s;
     }
-    static string Apply(string s,int guestSlot,bool authored,bool kit,SeparateOptions options,List<Tuple<string,int,int>> pickups,out string code) {
+    static string Apply(string s,int guestSlot,bool authored,bool kit,SeparateOptions options,List<Tuple<string,int,int>> pickups,string modUnlocks,out string code) {
         options=options??new SeparateOptions();string guest=guestSlot.ToString();
         var p1=Names(s,1);var mine=Names(s,guestSlot);
         string P1="(?:"+string.Join("|",p1.Select(Regex.Escape))+")",G="(?:"+string.Join("|",mine.Select(Regex.Escape))+")";
@@ -599,7 +605,7 @@ bool CoopAutoTest(bool testConds, bool runActions) {
         int money=Array.IndexOf(SeparateOptions.MoneyChoices,SeparateOptions.Clean(options.Money,SeparateOptions.MoneyChoices));
         var sb=new StringBuilder("// Co-op separate armies (SeparateArmies.cs)\n");
         bool own=CampaignMaps.OwnUpgrades&&!ownTech;string applyGuest=own?"CoopOwnApply();":"libCamp_gf_ApplyCampaignTech("+guest+");";
-        if(own)sb.Append(SeparateUpgrades.Code(kit,guest));
+        if(own)sb.Append(SeparateUpgrades.Code(kit,guest,modUnlocks));
         sb.Append("const int coopSepUnits = "+units+";\nconst int coopSepMoney = "+money+";\nbool coopSepLive = false;\nbool coopSepPanned = false;\nint coopSepNext = "+guest+";\n");
         if(!authored)sb.Append("bool coopAutoDone = false;\nbool coopAutoSupplied = false;\nbool coopAutoGive = false;\nint coopAutoSettled = 0;\nint coopAutoCalm = 0;\nint coopAutoBase = 0;\n"+Auto(s,guest));
         sb.Append("bool CoopHostSide(int player) { return player == 1 || player == "+guest+"; }\n");

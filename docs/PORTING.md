@@ -133,7 +133,8 @@ A map can keep each player's own progress itself: list a bank for player 1 **and
 (e.g. `<Bank Name="mycoop" Player="1"/>` and `<Bank Name="mycoop" Player="14"/>`) and load it per player with
 `BankLoad("mycoop", player)`. In an API multiplayer game each player's copy is read from and saved to that player's own PC.
 
-The launcher treats a bank listed for player 1 and for any other player as a **player bank**:
+The launcher treats a bank listed for player 1 and for any other player as a **player bank**, in maps with a second human
+player (a listing left over in a single-player edition doesn't count):
 - never copied from the host to the guest, never swapped with the campaign's co-op save, never reset by "start campaign
   over": it stays in each player's own Banks folder across sessions and campaigns (so pick a name only your campaign uses);
 - backed up on each side before every mission and restored if a crash damaged it;
@@ -158,6 +159,9 @@ their own credits, armory, research and mercenaries; which missions are done and
   Missions played with a shared army always use the host's upgrades.
 - **Nothing to prepare** in a map whose campaign tech comes from Blizzard's library (`TCampaign`) or WoL@Kit (`WCampaign`). A mod
   that stores purchases elsewhere needs a player bank, or an entry in the section lists in `SeparateUpgrades.cs`.
+- **Unlocks in a mod's own library** given to player 1 reach the guest too. Those behind a plain
+  `if (libCamp_gf_StoryResearchStateCheck(...) == true)` (or `StoryTechStateCheck`) around `TechTreeUnitAllow(1, ...)` calls
+  are decided from the guest's own purchases (`SeparateUpgrades.ModUnlocks`; folder mods only, not packed `.SC2Mod` files).
 - **Banks:** the guest's launcher merges: the host's bank, with the guest's own purchase sections (and credits) put in. What a
   mission itself changes there (unlocks, gifts) reaches the guest too, unless the guest's own value differs. Replays and
   crashes change nothing.
