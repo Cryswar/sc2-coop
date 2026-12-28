@@ -571,7 +571,7 @@ static class UdpTest {
 class Program {
     // The release this build becomes (tag v<Version>); the update notice compares it with GitHub's releases. Bump it
     // before building a release.
-    public const string Version="0.2.0";
+    public const string Version="0.3.0";
     public static string Base=AppDomain.CurrentDomain.BaseDirectory;
     public static string LogFile;
     public static Action<string> UiLog;

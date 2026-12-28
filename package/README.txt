@@ -1,12 +1,14 @@
 StarCraft II campaign co-op
 ---------------------------
 
-This project enables players to play CCM campaigns with each other, including synchronized cutscenes and hub (ex. Hyperion) visits. It currently only works with Wings of Liberty and archon-style coop (both players control the same faction); 2-faction and HOTS/LOTV support are in progress.
+This project enables players to play CCM campaigns with each other, including synchronized cutscenes and hub (ex. Hyperion) visits. It works best with Wings of Liberty campaigns: either archon-style (both players control the same army) or, in Terran missions, with an army each (experimental). Heart of the Swarm support is in progress; Legacy of the Void isn't supported yet.
 
 What you need (both players)
 ----------------------------
 - Windows 10 or 11 and StarCraft II installed through Battle.net, up to date (both on the same game version),
   English (enUS) game language.
+- A campaign: SC2Coop doesn't include any. Install one with the SC2 Custom Campaign Manager, or use a campaign folder you
+  already have.
 - This folder. Nothing from the game is included or sent between PCs: each launcher builds the mission
   from its own StarCraft II files.
 - Battle.net doesn't need to be running. The game is started by this launcher in offline API mode
@@ -72,7 +74,7 @@ Two kinds of campaigns work: ones built on WoL@Kit, and ones that keep Blizzard'
 
 Both players need the same campaign files: the campaign folder (TStory01.SC2Map plus the mission maps) and the relevant mods in StarCraft II's own Mods folder (e.g. C:\Program Files (x86)\StarCraft II\Mods), not just next to the campaign folder. Right after you connect, the launchers compare SC2Coop.exe, the campaign maps and every mod they use; if anything differs, both logs list exactly what (e.g. "<mod>.sc2mod is a different version on each PC") and nothing starts. The first check reads all the campaign files (a few seconds); later ones only re-read changed files. Some notes;
 
-- In the current archon-only setup, The campaign progress is the host's (StarCraft II's campaign banks in Documents\StarCraft II\Banks). The buddy's banks of the same names are replaced by the host's; the buddy's originals are backed up first to local\campaign\bank-backup-<date> next to SC2Coop.exe.
+- With a shared army, the campaign progress is the host's (StarCraft II's campaign banks in Documents\StarCraft II\Banks). The buddy's banks of the same names are replaced by the host's; the buddy's originals are backed up first to local\campaign\bank-backup-<date> next to SC2Coop.exe.
 - Each campaign has its own co-op save: the host's launcher keeps every campaign's banks in %LOCALAPPDATA%\SC2Coop\saves\<campaign name> and swaps the right ones in when you start, so playing a second campaign   doesn't overwrite the first one's progress (many campaigns use the same bank names). If you move or update a campaign it keeps its save; when the launcher can't tell (two campaigns with the same title, for example) it asks the host which save to use.
 - To start a campaign over: "Reset…" next to the campaign (on the PC that hosts). The next session starts from the first mission; the old progress is moved to %LOCALAPPDATA%\SC2Coop\saves-reset, not deleted.
 - Upgrades, research and mercenaries are bought in the host's hub: they count for both of you (one shared army). The  buddy can open those consoles to look, but not buy (vanilla-based campaigns block the purchase; in WoL@Kit campaigns changes made there are not kept). Either of you can pick the mission; the host's hub saves its state first, so the host's purchases are kept.
@@ -91,7 +93,7 @@ Both players need the same campaign files: the campaign folder (TStory01.SC2Map 
 - Losing a mission: both of you get a "Mission failed" box with "Retry mission" (the same mission starts again for both of you, straight away) and "Return to the hub"; either player can choose. The game menu has no Restart in co-op (StarCraft II treats it as a multiplayer game).
 - Replaying a mission from the Mission Archives console works like a star map pick: both of you play it (the other hub starts the same replay at the same difficulty), it doesn't change the campaign progress, and both hubs reopen afterwards.
 
-Regarding the in-progress 2-faction mode;
+Playing with an army each (experimental);
 - Separate armies: a mission whose map has a second human player is played with an army each (the buddy plays that second player: own units, minerals, supply; allied with shared vision). Missions without one stay a shared army. When the campaign folder has such missions, the launcher shows how many in the "Separate armies" row (the host's choice counts):
   "Units the mission gives" (rescues, reinforcements): who found them (whose units are nearest), take turns, or both get them. "Mission money": both get it, or split it. Mission unlocks apply to both players. Missions that already give the buddy their own money, tech or units keep doing so, and the launcher doesn't add player 1's on top.
 - Own armies in normal missions (experimental, off by default; host's choice): "Normal missions: Own armies" in the "Separate armies" row. Terran Wings of Liberty missions only. The starting units are split between you, everything either of you harvests is shared half and half, and the buddy gets supply and some extra money. Each of you has your own command center in the same spot and sees only your own; expansions work the same way. If one is destroyed, so is the other. Other buildings belong to whoever built them.

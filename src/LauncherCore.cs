@@ -99,7 +99,7 @@ class LauncherController {
     }
 
     // Update notice: the newest release on GitHub, if it is newer than this launcher (Program.Version). Pre-releases count
-    // (every build so far is a test build). Null when there is none, when offline, or with SC2_COOP_NO_UPDATE_CHECK=1;
+    // too. Null when there is none, when offline, or with SC2_COOP_NO_UPDATE_CHECK=1;
     // test runs (SC2_COOP_TEST_*) never ask.
     public const string ReleasesPage="https://github.com/Cryswar/sc2-coop/releases";
     public class Release {public string Tag,Url;}

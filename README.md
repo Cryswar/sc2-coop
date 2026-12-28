@@ -1,7 +1,7 @@
 # SC2Coop
 
 Two-player online co-op for StarCraft II: Wings of Liberty campaigns. Both players walk their own Hyperion, either one picks
-the mission, and both play it together, sharing one army by default. Campaign progress, credits and upgrades follow the
+the mission, and both play it together, sharing one army by default or with an army each. Campaign progress, credits and upgrades follow the
 host's save.
 
 **Status: beta.** It works, but expect rough edges; bug reports with the launcher's log are welcome.
@@ -13,13 +13,17 @@ guide is [`package/README.txt`](package/README.txt) (also in the zip).
 
 Both players need:
 - Windows 10 or 11, StarCraft II through Battle.net, up to date (both on the same game version), English (enUS).
-- The same launcher version and the same campaign files.
+- The same launcher version and the same campaign files. SC2Coop includes no campaigns: install one with the SC2 Custom
+  Campaign Manager, or use a campaign folder you already have.
 
 ## What works
 
 - **Connections:** Steam friends (no ports to open), or host/join by address (TCP 6600).
 - **Campaigns:** WoL@Kit campaigns, and Wings of Liberty mods that keep Blizzard's campaign scripts (e.g. UED). For
-  missions authored with a second human player, each player gets their own army.
+  missions authored with a second human player, each player gets their own army. The launcher lists the campaigns of the
+  SC2 Custom Campaign Manager and of folders you add. Heart of the Swarm campaigns are in progress.
+- **An army each (experimental, off by default):** normal Terran missions split the starting units, and each player has their
+  own base, money and supply. Hyperion upgrades count for both, or each player buys their own.
 - **The hub:**
   - each player has their own Hyperion, with shared chat;
   - a mission picked on either side starts for both, with its briefing;
@@ -77,7 +81,7 @@ show an update button when one is newer.
 ## Code signing policy
 
 Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by
-[SignPath Foundation](https://signpath.org) (applied for; releases up to v0.2.0 are unsigned). Team roles, what is
+[SignPath Foundation](https://signpath.org) (applied for; releases up to v0.3.0 are unsigned). Team roles, what is
 signed, and the privacy policy: [`docs/CODE-SIGNING-POLICY.md`](docs/CODE-SIGNING-POLICY.md).
 
 ## License
