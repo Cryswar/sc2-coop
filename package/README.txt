@@ -5,8 +5,9 @@ This project enables players to play CCM campaigns with each other, including sy
 
 What you need (both players)
 ----------------------------
-- Windows 10 or 11 and StarCraft II installed through Battle.net, up to date (both on the same game version),
-  English (enUS) game language.
+- Windows 10 or 11 and StarCraft II installed through Battle.net, up to date (both on the same game version)
+  and fully downloaded. English (enUS) is the tested game language. Other languages can prepare but are untested;
+  playing without a campaign needs both players on the same language.
 - A campaign: SC2Coop doesn't include any. Install one with the SC2 Custom Campaign Manager, or use a campaign folder you
   already have.
 - This folder. Nothing from the game is included or sent between PCs: each launcher builds the mission

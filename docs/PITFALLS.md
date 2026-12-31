@@ -4,6 +4,12 @@ Traps found while building SC2Coop, so nobody has to find them twice. Each entry
 fix or workaround, with the date it was found. Most apply to any project that drives StarCraft II through the API or
 rewrites campaign maps. How the launcher fits together: [ARCHITECTURE.md](ARCHITECTURE.md).
 
+## Reading the game's storage (CASC)
+
+- **Listed isn't the same as there.** The storage lists every file in every language, but only the installed languages (and what
+  Battle.net has finished downloading) are on the PC. `CascOpenFile` succeeds for a missing file; `CascGetFileSize64` is what
+  fails (error 2). Prepare used to demand the English text and failed with "Invalid mission file size" (issue 1).
+
 ## Galaxy (the map script language)
 
 - **A broken script fails silently.** One compile error disables the whole map script: no message, the map just has

@@ -12,7 +12,7 @@ Get `SC2Coop.zip` from [Releases](../../releases), unzip it into a folder of its
 guide is [`package/README.txt`](package/README.txt) (also in the zip).
 
 Both players need:
-- Windows 10 or 11, StarCraft II through Battle.net, up to date (both on the same game version), English (enUS).
+- Windows 10 or 11, StarCraft II through Battle.net, up to date (both on the same game version), fully downloaded. English (enUS) is what it's tested with; other game languages can prepare but are untested, and playing without a campaign needs both players on the same language.
 - The same launcher version and the same campaign files. SC2Coop includes no campaigns: install one with the SC2 Custom
   Campaign Manager, or use a campaign folder you already have.
 
@@ -81,7 +81,7 @@ show an update button when one is newer.
 ## Code signing policy
 
 Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by
-[SignPath Foundation](https://signpath.org) (applied for; releases up to v0.3.0 are unsigned). Team roles, what is
+[SignPath Foundation](https://signpath.org) (applied for; releases up to v0.3.1 are unsigned). Team roles, what is
 signed, and the privacy policy: [`docs/CODE-SIGNING-POLICY.md`](docs/CODE-SIGNING-POLICY.md).
 
 ## License

@@ -60,7 +60,8 @@ class TrialPreparation {
     }
     static SortedDictionary<string,byte[]> Extract(string install) {
         const string prefix="campaigns\\liberty.sc2campaign\\base.sc2maps\\maps\\campaign\\traynor02.sc2map\\";
-        var files=new SortedDictionary<string,byte[]>(StringComparer.Ordinal);IntPtr storage;
+        // relative path -> content; null: the storage lists the file, but its data isn't on this PC.
+        var found=new SortedDictionary<string,byte[]>(StringComparer.Ordinal);IntPtr storage;
         if(!CascOpenStorage(install,2,out storage))throw new Exception("Cannot read copied SC2 data: "+GetCascError());
         try {
             IntPtr buffer=Marshal.AllocHGlobal(4096);
@@ -72,13 +73,36 @@ class TrialPreparation {
                     string name=Marshal.PtrToStringAnsi(buffer);
                     if(!name.StartsWith(prefix,StringComparison.OrdinalIgnoreCase))continue;
                     string relative=name.Substring(prefix.Length).ToLowerInvariant();
-                    if(relative.Contains(".sc2data\\")&&!relative.StartsWith("base.sc2data\\")&&!relative.StartsWith("enus.sc2data\\"))continue;
                     IntPtr file;if(!CascOpenFile(storage,name,2,0,out file))throw new Exception("Cannot read mission file: "+relative);
-                    try {ulong size;if(!CascGetFileSize64(file,out size)||size>256*1024*1024)throw new Exception("Invalid mission file size");byte[] data=new byte[(int)size];uint actual;if(!CascReadFile(file,data,(uint)size,out actual)||actual!=size)throw new Exception("Mission extraction failed");files.Add(relative,data);}finally{CascCloseFile(file);}
+                    try {
+                        // A file that isn't on this PC still opens; asking for its size is what fails.
+                        ulong size;if(!CascGetFileSize64(file,out size)){found[relative]=null;continue;}
+                        if(size>256*1024*1024)throw new Exception("Invalid mission file size: "+relative+" ("+size+")");
+                        byte[] data=new byte[(int)size];uint actual;if(!CascReadFile(file,data,(uint)size,out actual)||actual!=size)throw new Exception("Cannot read mission file: "+relative+" (error "+GetCascError()+")");
+                        found[relative]=data;
+                    }finally{CascCloseFile(file);}
                 }while(CascFindNextFile(search,buffer));}finally{CascFindClose(search);}
             }finally{Marshal.FreeHGlobal(buffer);}
         }finally{CascCloseStorage(storage);}
-        if(files.Count!=41)throw new Exception("Unexpected stock mission content: "+files.Count+" files (expected 41)");
+        return MissionFiles(found);
+    }
+    // The storage lists the mission's text in every language, but the PC has only the installed ones (English isn't always
+    // among them). English when it's there, so the map is the same for everyone who has it; else every language found.
+    public static SortedDictionary<string,byte[]> MissionFiles(SortedDictionary<string,byte[]> found) {
+        const string english="enus.sc2data\\";
+        Func<string,bool> text=k=>k.Contains(".sc2data\\")&&!k.StartsWith("base.sc2data\\",StringComparison.Ordinal);
+        var missing=found.Where(f=>f.Value==null&&!text(f.Key)).Select(f=>f.Key).ToList();
+        var texts=found.Where(f=>f.Value!=null&&text(f.Key)).Select(f=>f.Key).ToList();
+        const string advice=" In the Battle.net app, let StarCraft II finish downloading (or use Scan and Repair), then Prepare again.";
+        if(missing.Count>0)throw new Exception("Your StarCraft II isn't fully downloaded: "+missing.Count+" file(s) of the mission The Outlaws are missing ("+missing[0]+")."+advice);
+        if(texts.Count==0&&found.Count>0)throw new Exception("Your StarCraft II isn't fully downloaded: the text of the mission The Outlaws is missing."+advice);
+        bool hasEnglish=found.Where(f=>f.Key.StartsWith(english,StringComparison.Ordinal)).Select(f=>f.Value!=null).DefaultIfEmpty(false).All(x=>x);
+        if(hasEnglish)texts.RemoveAll(k=>!k.StartsWith(english,StringComparison.Ordinal));
+        else Program.Log("No English game text on this PC; using "+string.Join(", ",texts.Select(k=>k.Substring(0,k.IndexOf('.'))).Distinct())+". Languages other than English are untested.");
+        var files=new SortedDictionary<string,byte[]>(StringComparer.Ordinal);
+        foreach(var f in found)if(!text(f.Key)||texts.Contains(f.Key))files.Add(f.Key,f.Value);
+        int stock=files.Keys.Count(k=>!text(k));
+        if(stock!=39||hasEnglish&&files.Count!=41)throw new Exception("Unexpected stock mission content: "+stock+" files and "+(files.Count-stock)+" of text (expected 39 and 2)");
         return files;
     }
     // Product mode: read the player's own install (CASC, read-only) and build the map into this package's local folder.

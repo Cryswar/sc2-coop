@@ -280,7 +280,7 @@ class Session {
             tunnel=Tunnel.Connect(target,port,basePort,local,hello,Program.Log);sc2Host=local.ToString();
         }
         var remote=new JavaScriptSerializer().Deserialize<Dictionary<string,object>>(tunnel.RemoteHello);
-        if(!remote.ContainsKey("map")||(string)remote["map"]!=settings.MapSha256)throw new Exception("Your buddy's prepared map differs from yours (different game version or launcher version)");
+        if(!remote.ContainsKey("map")||(string)remote["map"]!=settings.MapSha256)throw new Exception("Your buddy's prepared map differs from yours (different game version, game language or launcher version)");
         // The tunnel maps ports, so each side may use its own base (single-PC tests need distinct ones).
         if(guest){string own=Environment.GetEnvironmentVariable("SC2_COOP_LOCAL_BASE");basePort=own!=null?int.Parse(own):Convert.ToInt32(remote["base"]);tunnel.UseBase(basePort);}
         if(offerDgram&&remote.ContainsKey("dgram")&&Convert.ToInt32(remote["dgram"])==1)tunnel.EnableDatagrams();
@@ -571,7 +571,7 @@ static class UdpTest {
 class Program {
     // The release this build becomes (tag v<Version>); the update notice compares it with GitHub's releases. Bump it
     // before building a release.
-    public const string Version="0.3.0";
+    public const string Version="0.3.1";
     public static string Base=AppDomain.CurrentDomain.BaseDirectory;
     public static string LogFile;
     public static Action<string> UiLog;
